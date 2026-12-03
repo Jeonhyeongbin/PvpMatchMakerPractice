@@ -1,0 +1,37 @@
+# ---- .NET ----
+bin/
+obj/
+TestResults/
+*.user
+
+# ---- Unreal (플러그인 빌드 산출물) ----
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+*.VC.db
+*.opensdf
+*.sdf
+*.suo
+
+# ---- Lyra 원본은 올리지 않는다 (EULA) ----
+# 로컬에서 Lyra 프로젝트를 이 저장소 안에 두더라도 커밋되지 않게 막는다.
+/unreal/Lyra/
+
+# ---- 패키징된 서버 (docker 빌드 컨텍스트에 복사해 쓰는 것) ----
+/docker/lyra-server/LinuxServer/
+
+# ---- IDE / OS ----
+.vs/
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---- 인프라 비밀 ----
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+kubeconfig*

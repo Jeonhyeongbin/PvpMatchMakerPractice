@@ -1,0 +1,26 @@
+@host = http://localhost:5184
+
+### 게임 모드 목록
+GET {{host}}/v1/gamemodes
+
+### 티켓 생성 (player-1)
+# @name ticket1
+POST {{host}}/v1/tickets
+Content-Type: application/json
+
+{ "playerId": "player-1", "gameMode": "elimination" }
+
+### 티켓 생성 (player-2) - 두 명이 모이고 MaxWaitSeconds가 지나면 매치가 만들어진다
+POST {{host}}/v1/tickets
+Content-Type: application/json
+
+{ "playerId": "player-2", "gameMode": "elimination" }
+
+### 티켓 상태 조회 (Queued -> Matched 가 되면 assignment에 접속 정보가 담긴다)
+GET {{host}}/v1/tickets/{{ticket1.response.body.$.ticketId}}
+
+### 티켓 취소 (Queued 상태일 때만 가능)
+DELETE {{host}}/v1/tickets/{{ticket1.response.body.$.ticketId}}
+
+### Prometheus 지표
+GET {{host}}/metrics

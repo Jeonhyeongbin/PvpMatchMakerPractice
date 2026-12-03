@@ -1,0 +1,18 @@
+* text=auto
+
+# 셸 스크립트와 Dockerfile은 Linux 컨테이너에서 실행되므로 LF로 고정
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+
+# Unreal 바이너리 에셋은 Git LFS로 관리 (git lfs install 필요)
+*.uasset    filter=lfs diff=lfs merge=lfs -text
+*.umap      filter=lfs diff=lfs merge=lfs -text
+*.fbx       filter=lfs diff=lfs merge=lfs -text
+*.wav       filter=lfs diff=lfs merge=lfs -text
+*.ogg       filter=lfs diff=lfs merge=lfs -text
+*.psd       filter=lfs diff=lfs merge=lfs -text
+
+# 문서용 영상
+*.mp4       filter=lfs diff=lfs merge=lfs -text

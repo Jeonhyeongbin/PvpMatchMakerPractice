@@ -1,0 +1,17 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "Lyra Agones",
+	"Description": "Connects Lyra dedicated servers to Agones: Ready/Health/Shutdown lifecycle and allocated-player validation.",
+	"Category": "Networking",
+	"CanContainContent": false,
+	"EnabledByDefault": true,
+	"Modules": [
+		{
+			"Name": "LyraAgones",
+			"Type": "ServerOnly",
+			"LoadingPhase": "Default"
+		}
+	]
+}

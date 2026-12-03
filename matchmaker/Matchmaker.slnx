@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Matchmaker.Api/Matchmaker.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Matchmaker.Tests/Matchmaker.Tests.csproj" />
+  </Folder>
+</Solution>
