@@ -1,0 +1,133 @@
+package matchmaking
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+func TestUnknownGameModeIsRejected(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	if _, err := h.svc.Create("a", "battle-royale"); !errors.Is(err, ErrUnknownGameMode) {
+		t.Errorf("err = %v, want ErrUnknownGameMode", err)
+	}
+}
+
+func TestGameModeLookupIsCaseInsensitive(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	tk, err := h.svc.Create("a", "ELIMINATION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.GameMode != testMode {
+		t.Errorf("game mode = %q, want normalized %q", tk.GameMode, testMode)
+	}
+}
+
+func TestPlayerCannotHoldTwoActiveTickets(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	first := h.enqueue("a")
+
+	_, err := h.svc.Create("a", testMode)
+
+	var queued *AlreadyQueuedError
+	if !errors.As(err, &queued) {
+		t.Fatalf("err = %v, want AlreadyQueuedError", err)
+	}
+	if queued.Existing != first {
+		t.Errorf("existing ticket = %s, want %s", queued.Existing.ID, first.ID)
+	}
+}
+
+func TestCancelRemovesTicketFromQueueAndFreesPlayer(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	tk := h.enqueue("a")
+
+	if err := h.svc.Cancel(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, StatusCancelled, tk)
+	if n := h.queue().Len(); n != 0 {
+		t.Errorf("queue length = %d, want 0", n)
+	}
+	if _, err := h.svc.Create("a", testMode); err != nil {
+		t.Errorf("re-queue after cancel: %v", err)
+	}
+}
+
+func TestMatchedTicketCannotBeCancelled(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	a := h.enqueue("a")
+	h.enqueue("b")
+	h.tick()
+
+	if err := h.svc.Cancel(a.ID); !errors.Is(err, ErrNotCancellable) {
+		t.Errorf("err = %v, want ErrNotCancellable", err)
+	}
+}
+
+func TestCancelUnknownTicketReturnsNotFound(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	if err := h.svc.Cancel("nope"); !errors.Is(err, ErrTicketNotFound) {
+		t.Errorf("err = %v, want ErrTicketNotFound", err)
+	}
+}
+
+func TestTicketCancelledWhileTakenFromQueueIsDroppedFromMatch(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 3})
+	a, b, c := h.enqueue("a"), h.enqueue("b"), h.enqueue("c")
+
+	// 큐에서 빠진 뒤 할당 직전에 취소되는 경합을 흉내낸다.
+	if !c.TryCancel(h.clock.Now()) {
+		t.Fatal("cancel should succeed while queued")
+	}
+
+	h.tick()
+
+	assertStatus(t, StatusMatched, a, b)
+	assertStatus(t, StatusCancelled, c)
+	if got := h.allocator.Requests()[0].Annotations[PlayersAnnotation]; got != "a,b" {
+		t.Errorf("players annotation = %q, want %q", got, "a,b")
+	}
+}
+
+// 같은 플레이어가 동시에 티켓을 여러 번 요청해도 하나만 만들어진다.
+func TestConcurrentCreateForSamePlayerCreatesOneTicket(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	var created atomic.Int32
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			if _, err := h.svc.Create("same-player", testMode); err == nil {
+				created.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+
+	if n := created.Load(); n != 1 {
+		t.Errorf("created %d tickets, want 1", n)
+	}
+	if n := h.queue().Len(); n != 1 {
+		t.Errorf("queue length = %d, want 1", n)
+	}
+}
+
+// 취소와 할당 시작이 동시에 일어나도 둘 중 하나만 성공한다.
+func TestCancelAndBeginAllocationRaceHasOneWinner(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	for i := range 200 {
+		tk := h.enqueue(fmt.Sprintf("p%d", i))
+		var cancelled, allocating bool
+		var wg sync.WaitGroup
+		wg.Go(func() { cancelled = tk.TryCancel(h.clock.Now()) })
+		wg.Go(func() { allocating = tk.TryBeginAllocation() })
+		wg.Wait()
+
+		if cancelled == allocating {
+			t.Fatalf("iteration %d: cancelled=%v allocating=%v, want exactly one winner", i, cancelled, allocating)
+		}
+	}
+}

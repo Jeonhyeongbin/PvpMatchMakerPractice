@@ -1,0 +1,164 @@
+package matchmaking
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/routing"
+)
+
+const testMode = "elimination"
+
+// fakeClock은 테스트가 직접 움직이는 시계다.
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// scriptedAllocator는 미리 정해 둔 오류를 순서대로 돌려주고, 받은 요청을 기록한다.
+// 정해 둔 결과가 없으면 gs-N(10.0.0.1:700N)을 할당한다.
+type scriptedAllocator struct {
+	mu       sync.Mutex
+	scripted []error
+	count    int
+	requests []allocation.Request
+}
+
+func (a *scriptedAllocator) Then(err error) *scriptedAllocator {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.scripted = append(a.scripted, err)
+	return a
+}
+
+func (a *scriptedAllocator) Allocate(_ context.Context, req allocation.Request) (allocation.GameServer, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.requests = append(a.requests, req)
+	if len(a.scripted) > 0 {
+		err := a.scripted[0]
+		a.scripted = a.scripted[1:]
+		return allocation.GameServer{}, err
+	}
+	a.count++
+	return allocation.GameServer{
+		Name: fmt.Sprintf("gs-%d", a.count), Address: "10.0.0.1", Port: 7000 + a.count, NodeName: "node-a",
+	}, nil
+}
+
+func (a *scriptedAllocator) Requests() []allocation.Request {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]allocation.Request(nil), a.requests...)
+}
+
+// harness는 엔진과 그 의존성을 한 번에 구성한다.
+type harness struct {
+	t         *testing.T
+	clock     *fakeClock
+	allocator *scriptedAllocator
+	store     *Store
+	queues    *Queues
+	svc       *Service
+	engine    *Engine
+}
+
+type harnessOpts struct {
+	minPlayers, maxPlayers int
+	maxWait                time.Duration
+	router                 routing.Router
+}
+
+func newHarness(t *testing.T, o harnessOpts) *harness {
+	t.Helper()
+	if o.minPlayers == 0 {
+		o.minPlayers = 2
+	}
+	if o.maxPlayers == 0 {
+		o.maxPlayers = 4
+	}
+	if o.maxWait == 0 {
+		o.maxWait = 10 * time.Second
+	}
+	if o.router == nil {
+		o.router = routing.Direct{}
+	}
+
+	opts := Options{
+		TickInterval:          500 * time.Millisecond,
+		QueueTimeout:          120 * time.Second,
+		TicketRetention:       300 * time.Second,
+		MaxAllocationAttempts: 2,
+		NoCapacityBackoff:     2 * time.Second,
+		GameModes: map[string]GameModeOptions{
+			testMode: {
+				MinPlayers:    o.minPlayers,
+				MaxPlayers:    o.maxPlayers,
+				MaxWait:       o.maxWait,
+				FleetSelector: map[string]string{"agones.dev/fleet": "lyra"},
+			},
+		},
+	}
+
+	h := &harness{
+		t:         t,
+		clock:     &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		allocator: &scriptedAllocator{},
+		store:     NewStore(),
+		queues:    NewQueues(opts.GameModes),
+	}
+	m := metrics.New(prometheus.NewRegistry())
+	h.svc = NewService(h.store, h.queues, h.clock, m)
+	h.engine = NewEngine(h.queues, h.store, h.allocator, o.router, opts, h.clock, m, slog.New(slog.DiscardHandler))
+	return h
+}
+
+func (h *harness) enqueue(playerID string) *Ticket {
+	h.t.Helper()
+	t, err := h.svc.Create(playerID, testMode)
+	if err != nil {
+		h.t.Fatalf("create ticket for %s: %v", playerID, err)
+	}
+	return t
+}
+
+func (h *harness) tick() {
+	h.t.Helper()
+	if err := h.engine.RunOnce(context.Background()); err != nil {
+		h.t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+func (h *harness) queue() *Queue {
+	q, _ := h.queues.Get(testMode)
+	return q
+}
+
+func assertStatus(t *testing.T, want Status, tickets ...*Ticket) {
+	t.Helper()
+	for _, tk := range tickets {
+		if got := tk.Status(); got != want {
+			t.Errorf("ticket %s (%s): status = %s, want %s", tk.ID, tk.PlayerID, got, want)
+		}
+	}
+}

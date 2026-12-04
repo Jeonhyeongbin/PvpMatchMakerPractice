@@ -1,0 +1,294 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "matchmaking/v1/matchmaking.proto",
+    "version": "version not set"
+  },
+  "tags": [
+    {
+      "name": "MatchmakingService",
+      "description": "매칭 티켓을 만들고 조회·취소하는 서비스.\n서비스끼리는 gRPC로 호출하고, 클라이언트(UE)는 API 게이트웨이가 google.api.http 주석으로 만든 HTTP/JSON 라우트를 쓴다.\n\n오류 규칙 (gRPC 상태 → 게이트웨이 HTTP 상태):\n- INVALID_ARGUMENT (400): 잘못된 player_id, game_mode. 상세는 google.rpc.BadRequest.\n- ALREADY_EXISTS (409): 플레이어에게 활성 티켓이 이미 있음. 기존 티켓 ID는 google.rpc.ErrorInfo의 metadata[\"existing_ticket_id\"].\n- NOT_FOUND (404): 티켓이 없음.\n- FAILED_PRECONDITION (400): 이미 할당 중이거나 끝난 티켓을 취소하려 함."
+    }
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "paths": {
+    "/v1/gamemodes": {
+      "get": {
+        "summary": "설정된 게임 모드 목록.",
+        "operationId": "MatchmakingService_ListGameModes",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListGameModesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "MatchmakingService"
+        ]
+      }
+    },
+    "/v1/tickets": {
+      "post": {
+        "summary": "대기열에 들어간다. 플레이어당 활성 티켓은 하나만 허용한다.",
+        "operationId": "MatchmakingService_CreateTicket",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1CreateTicketResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1CreateTicketRequest"
+            }
+          }
+        ],
+        "tags": [
+          "MatchmakingService"
+        ]
+      }
+    },
+    "/v1/tickets/{ticketId}": {
+      "get": {
+        "summary": "티켓 상태를 조회한다. 클라이언트는 MATCHED가 될 때까지 폴링한다.",
+        "operationId": "MatchmakingService_GetTicket",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetTicketResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "MatchmakingService"
+        ]
+      },
+      "delete": {
+        "summary": "대기 중인 티켓을 취소한다.",
+        "operationId": "MatchmakingService_CancelTicket",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1CancelTicketResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "MatchmakingService"
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "protobufAny": {
+      "type": "object",
+      "properties": {
+        "@type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "rpcStatus": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/protobufAny"
+          }
+        }
+      }
+    },
+    "v1Assignment": {
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "routingToken": {
+          "type": "string",
+          "description": "Quilkin 모드에서 클라이언트가 모든 UDP 패킷 끝에 붙여야 하는 토큰(base64). Direct 모드에서는 비어 있다."
+        }
+      },
+      "description": "클라이언트가 게임 서버에 접속하는 데 필요한 정보."
+    },
+    "v1CancelTicketResponse": {
+      "type": "object"
+    },
+    "v1CreateTicketRequest": {
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "description": "영문, 숫자, '_', '.', '-'만 허용하며 최대 64자. 게이트웨이 인증이 붙으면 토큰의 플레이어 ID로 채운다."
+        },
+        "gameMode": {
+          "type": "string",
+          "description": "대소문자를 구분하지 않는다."
+        }
+      }
+    },
+    "v1CreateTicketResponse": {
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "$ref": "#/definitions/v1Ticket"
+        }
+      }
+    },
+    "v1GameMode": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "minPlayers": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "maxWaitSeconds": {
+          "type": "integer",
+          "format": "int32",
+          "description": "가장 오래 기다린 티켓이 이 시간을 넘기면 min_players 이상일 때 바로 매치를 만든다."
+        }
+      }
+    },
+    "v1GetTicketResponse": {
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "$ref": "#/definitions/v1Ticket"
+        }
+      }
+    },
+    "v1ListGameModesResponse": {
+      "type": "object",
+      "properties": {
+        "gameModes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1GameMode"
+          }
+        }
+      }
+    },
+    "v1Ticket": {
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string"
+        },
+        "playerId": {
+          "type": "string"
+        },
+        "gameMode": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/v1TicketStatus"
+        },
+        "createTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "assignment": {
+          "$ref": "#/definitions/v1Assignment",
+          "description": "status가 MATCHED일 때만 있다."
+        },
+        "failureReason": {
+          "type": "string",
+          "description": "status가 FAILED일 때만 있다."
+        }
+      }
+    },
+    "v1TicketStatus": {
+      "type": "string",
+      "enum": [
+        "TICKET_STATUS_UNSPECIFIED",
+        "TICKET_STATUS_QUEUED",
+        "TICKET_STATUS_ALLOCATING",
+        "TICKET_STATUS_MATCHED",
+        "TICKET_STATUS_FAILED",
+        "TICKET_STATUS_CANCELLED",
+        "TICKET_STATUS_EXPIRED"
+      ],
+      "default": "TICKET_STATUS_UNSPECIFIED"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+# 플러그인은 go run으로 고정 버전을 실행하므로 따로 설치할 필요가 없다.
+# 생성: go run github.com/bufbuild/buf/cmd/buf@v1.76.0 generate
+version: v2
+managed:
+  enabled: true
+  disable:
+    - module: buf.build/googleapis/googleapis
+  override:
+    - file_option: go_package_prefix
+      value: github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go
+plugins:
+  - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"]
+    out: gen/go
+    opt: paths=source_relative
+  - local: ["go", "run", "google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"]
+    out: gen/go
+    opt: paths=source_relative
+  - local: ["go", "run", "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@v2.34.0"]
+    out: gen/go
+    opt: paths=source_relative
+  - local: ["go", "run", "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v2.34.0"]
+    out: gen/openapi
+    opt: allow_merge=true,merge_file_name=api

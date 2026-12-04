@@ -14,10 +14,10 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 
 | 영역 | 기술 | 상태 |
 |---|---|---|
-| 언어 | Go (백엔드 전체), C++ (UE) | 매치메이커 v0는 C#, M2에서 Go로 이전 |
+| 언어 | Go (백엔드 전체), C++ (UE) | 사용 중 |
 | 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game | 진행 중 |
 | API | gRPC / Protobuf (`grpc-go`), `buf`, `grpc-gateway` (HTTP/JSON), OpenAPI | M2 |
-| 백엔드 서비스 | 매치메이커, 세션 서비스, 관리자 API (Go) | 매치메이커 v0 (C#) 완료 |
+| 백엔드 서비스 | 매치메이커, 세션 서비스, 관리자 API (Go) | 매치메이커 완료 |
 | 데이터 | Redis (`go-redis`, 매칭 상태), PostgreSQL (`pgx`, 세션·전적) | M3, M4 |
 | 오케스트레이션 | Kubernetes (minikube, GKE, `client-go`), Agones (Fleet, 웹훅 오토스케일러, 멀티 클러스터 할당) | M5, M9 |
 | 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
@@ -26,36 +26,29 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 
 ## 저장소 구성
 
-현재:
-
 ```
 .
-├─ matchmaker/      매치메이커 v0 (C#, M2에서 Go로 이전)
+├─ go.mod           Go 모듈 하나로 서비스·게이트웨이·도구를 관리
+├─ buf.yaml         proto lint·호환성 검사, buf.gen.yaml은 코드 생성 설정
+├─ proto/           Protobuf 계약 (현재 matchmaking.v1)
+├─ gen/             proto에서 생성한 Go 코드와 OpenAPI 문서 (직접 고치지 않음)
+├─ services/
+│  └─ matchmaker/   매치메이커 (Go, gRPC)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
 ├─ deploy/          Kubernetes 매니페스트, Quilkin 설정, Terraform
 └─ docs/            아키텍처, 로드맵
 ```
 
-M2 이후 (예정):
-
-```
-.
-├─ go.mod           Go 모듈 하나로 서비스·게이트웨이·도구를 관리
-├─ proto/           Protobuf 계약 (matchmaking.v1, session.v1, admin.v1), buf 설정
-├─ services/        Go 서비스 (matchmaker, session, admin)
-├─ gateway/         API 게이트웨이 (grpc-gateway, OpenAPI)
-├─ tools/           웹훅 오토스케일러, 부하 생성기
-├─ unreal/  docker/  deploy/  docs/
-```
+앞으로 `services/`에 세션 서비스와 관리자 API, `gateway/`에 API 게이트웨이, `tools/`에 웹훅 오토스케일러와 부하 생성기가 들어온다.
 
 ## 진행 상황
 
 | 마일스톤 | 내용 | 상태 |
 |---|---|---|
-| M0 | 매치메이커 v0, C# (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅) | ✅ 완료 (테스트 32개) |
+| M0 | 매치메이커 v0 (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅). C#으로 만들었고 `v0-csharp` 태그에 보존 | ✅ 완료 |
 | M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | 🔄 엔진 빌드 중 |
-| M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | ⬜ |
+| M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약과 Go 매치메이커 완료, 게이트웨이 남음 |
 | M3 | Redis 상태 저장, 리더 선출, 멱등 키, 재시도와 회로 차단기, 장애 테스트 | ⬜ |
 | M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
 | M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | ⬜ |
@@ -65,16 +58,16 @@ M2 이후 (예정):
 | M9 | 멀티 리전 (클러스터 두 개, 리전 인지 매칭, 리전 장애 격리) | ⬜ |
 | M10 | 부하·장애 테스트, 시연 영상, UE 없는 데모 | ⬜ |
 
-## 빠른 시작 (매치메이커 v0, C#)
+## 빠른 시작 (매치메이커)
 
 ```powershell
-dotnet test matchmaker
+go test ./...
 ```
 ```powershell
-dotnet run --project matchmaker/src/Matchmaker.Api
+go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/matchmaker.yaml
 ```
 
-API와 설정은 [matchmaker/README.md](matchmaker/README.md), UE 플러그인 적용 방법은 [unreal/README.md](unreal/README.md)를 참고.
+gRPC API와 설정은 [services/matchmaker/README.md](services/matchmaker/README.md), UE 플러그인 적용 방법은 [unreal/README.md](unreal/README.md)를 참고.
 
 ## 라이선스와 Lyra
 

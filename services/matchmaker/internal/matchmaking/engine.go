@@ -1,0 +1,308 @@
+package matchmaking
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/routing"
+)
+
+// GameServer에 붙이는 라벨·어노테이션 키.
+const (
+	MatchIDKey        = "matchmaker/match-id"
+	GameModeKey       = "matchmaker/game-mode"
+	PlayersAnnotation = "matchmaker/players"
+)
+
+// 할당 결과 지표의 result 라벨 값.
+const (
+	resultAllocated  = "Allocated"
+	resultNoCapacity = "NoCapacity"
+	resultError      = "Error"
+)
+
+// Options는 매칭 루프 전체에 적용되는 설정이다.
+type Options struct {
+	// 매칭 루프 주기.
+	TickInterval time.Duration
+	// 큐에서 이 시간 이상 매칭되지 않은 티켓은 Expired.
+	QueueTimeout time.Duration
+	// 끝난 티켓을 조회용으로 보관하는 시간.
+	TicketRetention time.Duration
+	// 할당 오류가 이 횟수만큼 반복되면 티켓을 Failed로 처리.
+	MaxAllocationAttempts int
+	// 할당이 실패했을 때 그 모드의 할당 재시도를 미루는 시간.
+	NoCapacityBackoff time.Duration
+	GameModes         map[string]GameModeOptions
+}
+
+// Clock은 테스트에서 시간을 직접 움직일 수 있게 하는 시계다.
+type Clock interface{ Now() time.Time }
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now().UTC() }
+
+// SystemClock은 실제 시계다.
+var SystemClock Clock = systemClock{}
+
+// Engine은 매칭 루프 한 번(RunOnce)의 로직이다. 테스트에서 직접 호출할 수 있도록 주기 실행(Run)과 나눴다.
+//  1. 오래된 티켓 만료, 보관 기간이 지난 티켓 정리
+//  2. 모드별로 매치를 만들 수 있으면 GameServer를 할당하고 결과를 티켓에 기록
+type Engine struct {
+	queues    *Queues
+	store     *Store
+	allocator allocation.Allocator
+	router    routing.Router
+	opts      Options
+	clock     Clock
+	metrics   *metrics.Metrics
+	log       *slog.Logger
+
+	mu         sync.Mutex
+	retryAfter map[string]time.Time
+}
+
+func NewEngine(queues *Queues, store *Store, allocator allocation.Allocator, router routing.Router,
+	opts Options, clock Clock, m *metrics.Metrics, log *slog.Logger) *Engine {
+	return &Engine{
+		queues: queues, store: store, allocator: allocator, router: router,
+		opts: opts, clock: clock, metrics: m, log: log,
+		retryAfter: make(map[string]time.Time),
+	}
+}
+
+// Run은 ctx가 끝날 때까지 TickInterval마다 RunOnce를 실행한다.
+func (e *Engine) Run(ctx context.Context) {
+	ticker := time.NewTicker(e.opts.TickInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.safeRunOnce(ctx)
+		}
+	}
+}
+
+// safeRunOnce는 한 틱의 실패(패닉 포함)로 매칭 루프 전체가 멈추지 않게 한다.
+func (e *Engine) safeRunOnce(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			e.log.Error("matchmaking tick panicked", "panic", r)
+		}
+	}()
+	if err := e.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		e.log.Error("matchmaking tick failed", "err", err)
+	}
+}
+
+func (e *Engine) RunOnce(ctx context.Context) error {
+	now := e.clock.Now()
+	e.expireQueuedTickets(now)
+	e.store.PurgeCompletedBefore(now.Add(-e.opts.TicketRetention))
+
+	var wg sync.WaitGroup
+	for _, q := range e.queues.All() {
+		wg.Go(func() { e.processQueue(ctx, q) })
+	}
+	wg.Wait()
+
+	for _, q := range e.queues.All() {
+		e.metrics.SetQueueSize(q.GameMode, q.Len())
+	}
+	return ctx.Err()
+}
+
+func (e *Engine) expireQueuedTickets(now time.Time) {
+	cutoff := now.Add(-e.opts.QueueTimeout)
+	for _, q := range e.queues.All() {
+		for _, t := range q.RemoveCreatedBefore(cutoff) {
+			if t.TryExpire(now) {
+				e.complete(t, StatusExpired)
+			}
+		}
+	}
+}
+
+func (e *Engine) processQueue(ctx context.Context, q *Queue) {
+	if e.backingOff(q.GameMode) {
+		return
+	}
+
+	// 한 틱에 가능한 만큼 매치를 만든다. 할당이 실패하면 이 모드는 다음 틱으로 미룬다.
+	for ctx.Err() == nil {
+		candidates := q.TakeMatch(e.clock.Now())
+		if len(candidates) == 0 {
+			return
+		}
+
+		// 큐에서 꺼내는 사이 취소된 티켓은 버린다.
+		players := make([]*Ticket, 0, len(candidates))
+		for _, t := range candidates {
+			if t.TryBeginAllocation() {
+				players = append(players, t)
+			}
+		}
+		if len(players) < q.Options.MinPlayers {
+			returnToQueue(q, players)
+			return
+		}
+
+		if !e.allocateMatch(ctx, q, players) {
+			return
+		}
+	}
+}
+
+// allocateMatch는 매치 하나를 할당하고, 성공하면 true를 돌려준다.
+func (e *Engine) allocateMatch(ctx context.Context, q *Queue, players []*Ticket) bool {
+	matchID := newID()
+	ticketIDs := make([]string, len(players))
+	playerIDs := make([]string, len(players))
+	for i, p := range players {
+		ticketIDs[i] = p.ID
+		playerIDs[i] = p.PlayerID
+	}
+	route := e.router.Prepare(ticketIDs)
+
+	annotations := make(map[string]string, len(route.Annotations)+2)
+	for k, v := range route.Annotations {
+		annotations[k] = v
+	}
+	annotations[MatchIDKey] = matchID
+	annotations[PlayersAnnotation] = strings.Join(playerIDs, ",")
+
+	req := allocation.Request{
+		MatchID:     matchID,
+		GameMode:    q.GameMode,
+		Selector:    q.Options.FleetSelector,
+		Labels:      map[string]string{MatchIDKey: matchID, GameModeKey: q.GameMode},
+		Annotations: annotations,
+	}
+
+	start := time.Now()
+	gs, err := e.allocator.Allocate(ctx, req)
+	elapsed := time.Since(start)
+
+	if err != nil && ctx.Err() != nil {
+		// 종료 중에 끊긴 호출은 할당 실패로 세지 않는다.
+		returnToQueue(q, players)
+		return false
+	}
+
+	now := e.clock.Now()
+	switch {
+	case err == nil:
+		e.metrics.AllocationFinished(q.GameMode, resultAllocated, elapsed)
+		for _, p := range players {
+			ep := e.router.Endpoint(gs, p.ID, route)
+			a := Assignment{MatchID: matchID, Host: ep.Host, Port: ep.Port, RoutingToken: ep.Token, GameServerName: gs.Name}
+			if p.TryAssign(a, now) {
+				e.metrics.Matched(q.GameMode, now.Sub(p.CreatedAt))
+				e.complete(p, StatusMatched)
+			}
+		}
+		e.clearBackoff(q.GameMode)
+		e.log.Info("match allocated",
+			"match_id", matchID, "game_mode", q.GameMode, "players", len(players), "game_server", gs.Name)
+		return true
+
+	case errors.Is(err, allocation.ErrNoCapacity):
+		e.metrics.AllocationFinished(q.GameMode, resultNoCapacity, elapsed)
+		e.log.Warn("no ready game server; players returned to queue", "game_mode", q.GameMode, "players", len(players))
+		returnToQueue(q, players)
+		e.backOff(q.GameMode, now)
+		return false
+
+	default:
+		e.metrics.AllocationFinished(q.GameMode, resultError, elapsed)
+		e.log.Warn("allocation failed", "game_mode", q.GameMode, "err", err)
+		retry := make([]*Ticket, 0, len(players))
+		for _, p := range players {
+			if p.AllocationAttempts() >= e.opts.MaxAllocationAttempts && p.TryFail(err.Error(), now) {
+				e.complete(p, StatusFailed)
+			} else {
+				retry = append(retry, p)
+			}
+		}
+		returnToQueue(q, retry)
+		e.backOff(q.GameMode, now)
+		return false
+	}
+}
+
+func returnToQueue(q *Queue, players []*Ticket) {
+	returned := make([]*Ticket, 0, len(players))
+	for _, p := range players {
+		if p.TryReturnToQueue() {
+			returned = append(returned, p)
+		}
+	}
+	q.ReturnToFront(returned)
+}
+
+func (e *Engine) backingOff(gameMode string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	until, ok := e.retryAfter[gameMode]
+	return ok && e.clock.Now().Before(until)
+}
+
+func (e *Engine) backOff(gameMode string, now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.retryAfter[gameMode] = now.Add(e.opts.NoCapacityBackoff)
+}
+
+func (e *Engine) clearBackoff(gameMode string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.retryAfter, gameMode)
+}
+
+func (e *Engine) complete(t *Ticket, status Status) {
+	e.store.Release(t)
+	e.metrics.TicketCompleted(t.GameMode, status.String())
+}
+
+// newID는 32자리 16진수 무작위 ID를 만든다.
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Validate는 설정이 매칭 루프를 돌릴 수 있는 값인지 확인한다.
+func (o Options) Validate() error {
+	if o.TickInterval <= 0 {
+		return errors.New("tickInterval must be positive")
+	}
+	if o.MaxAllocationAttempts < 1 {
+		return errors.New("maxAllocationAttempts must be at least 1")
+	}
+	if len(o.GameModes) == 0 {
+		return errors.New("at least one game mode is required")
+	}
+	seen := make(map[string]string, len(o.GameModes))
+	for name, m := range o.GameModes {
+		if prev, dup := seen[strings.ToLower(name)]; dup {
+			return fmt.Errorf("game modes %q and %q differ only in case", prev, name)
+		}
+		seen[strings.ToLower(name)] = name
+		if m.MinPlayers < 1 || m.MaxPlayers < m.MinPlayers {
+			return fmt.Errorf("game mode %q needs minPlayers >= 1 and maxPlayers >= minPlayers", name)
+		}
+	}
+	return nil
+}

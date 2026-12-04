@@ -1,9 +1,3 @@
-# ---- .NET ----
-bin/
-obj/
-TestResults/
-*.user
-
 # ---- Unreal (플러그인 빌드 산출물) ----
 Binaries/
 Intermediate/
@@ -35,3 +29,8 @@ Thumbs.db
 .terraform/
 *.tfvars
 kubeconfig*
+
+# ---- Go ----
+*.test
+*.out
+/services/**/matchmaker.exe

@@ -16,3 +16,9 @@ Dockerfile  text eol=lf
 
 # 문서용 영상
 *.mp4       filter=lfs diff=lfs merge=lfs -text
+
+# Go 소스와 생성 코드, proto는 LF로 고정 (gofmt 기준)
+*.go        text eol=lf
+*.proto     text eol=lf
+go.mod      text eol=lf
+go.sum      text eol=lf

@@ -1,0 +1,229 @@
+package server
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+
+	matchmakingv1 "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/matchmaking/v1"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/routing"
+)
+
+// apiFixture는 실제 gRPC 서버를 메모리 연결(bufconn)로 띄우고 Fake 할당기로 매칭까지 돌린다.
+// 매칭 루프는 자동으로 돌지 않고 tick()으로 직접 돌린다.
+type apiFixture struct {
+	client matchmakingv1.MatchmakingServiceClient
+	health healthpb.HealthClient
+	engine *matchmaking.Engine
+	reg    *prometheus.Registry
+}
+
+func newAPIFixture(t *testing.T) *apiFixture {
+	t.Helper()
+	modes := map[string]matchmaking.GameModeOptions{
+		"duel":        {MinPlayers: 2, MaxPlayers: 2, MaxWait: 20 * time.Second},
+		"elimination": {MinPlayers: 2, MaxPlayers: 8, MaxWait: 20 * time.Second},
+	}
+	opts := matchmaking.Options{
+		TickInterval: time.Second, QueueTimeout: time.Minute, TicketRetention: time.Minute,
+		MaxAllocationAttempts: 3, NoCapacityBackoff: time.Second, GameModes: modes,
+	}
+	log := slog.New(slog.DiscardHandler)
+	reg := prometheus.NewRegistry()
+	m := metrics.New(reg)
+	store, queues := matchmaking.NewStore(), matchmaking.NewQueues(modes)
+	svc := matchmaking.NewService(store, queues, matchmaking.SystemClock, m)
+	engine := matchmaking.NewEngine(queues, store, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
+		routing.Direct{}, opts, matchmaking.SystemClock, m, log)
+
+	srv, _ := NewGRPCServer(svc, log)
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return &apiFixture{
+		client: matchmakingv1.NewMatchmakingServiceClient(conn),
+		health: healthpb.NewHealthClient(conn),
+		engine: engine,
+		reg:    reg,
+	}
+}
+
+func (f *apiFixture) createTicket(t *testing.T, playerID, gameMode string) *matchmakingv1.Ticket {
+	t.Helper()
+	res, err := f.client.CreateTicket(t.Context(), &matchmakingv1.CreateTicketRequest{PlayerId: playerID, GameMode: gameMode})
+	if err != nil {
+		t.Fatalf("CreateTicket(%s, %s): %v", playerID, gameMode, err)
+	}
+	return res.GetTicket()
+}
+
+func (f *apiFixture) getTicket(t *testing.T, id string) *matchmakingv1.Ticket {
+	t.Helper()
+	res, err := f.client.GetTicket(t.Context(), &matchmakingv1.GetTicketRequest{TicketId: id})
+	if err != nil {
+		t.Fatalf("GetTicket(%s): %v", id, err)
+	}
+	return res.GetTicket()
+}
+
+func TestTwoPlayersGetTheSameGameServer(t *testing.T) {
+	f := newAPIFixture(t)
+	t1 := f.createTicket(t, "api-p1", "duel")
+	t2 := f.createTicket(t, "api-p2", "duel")
+	if t1.GetStatus() != matchmakingv1.TicketStatus_TICKET_STATUS_QUEUED {
+		t.Fatalf("new ticket status = %v, want QUEUED", t1.GetStatus())
+	}
+
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	r1, r2 := f.getTicket(t, t1.GetTicketId()), f.getTicket(t, t2.GetTicketId())
+	if r1.GetStatus() != matchmakingv1.TicketStatus_TICKET_STATUS_MATCHED {
+		t.Fatalf("status = %v, want MATCHED", r1.GetStatus())
+	}
+	a := r1.GetAssignment()
+	if a.GetHost() != "192.168.0.10" || a.GetPort() != 7777 {
+		t.Errorf("assignment = %s:%d, want 192.168.0.10:7777", a.GetHost(), a.GetPort())
+	}
+	if a.GetMatchId() != r2.GetAssignment().GetMatchId() {
+		t.Error("players should share one match")
+	}
+}
+
+func TestDuplicateTicketReturnsAlreadyExistsWithExistingID(t *testing.T) {
+	f := newAPIFixture(t)
+	first := f.createTicket(t, "api-dup", "elimination")
+
+	_, err := f.client.CreateTicket(t.Context(), &matchmakingv1.CreateTicketRequest{PlayerId: "api-dup", GameMode: "elimination"})
+
+	st := status.Convert(err)
+	if st.Code() != codes.AlreadyExists {
+		t.Fatalf("code = %v, want AlreadyExists", st.Code())
+	}
+	var existing string
+	for _, d := range st.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok {
+			existing = info.GetMetadata()["existing_ticket_id"]
+		}
+	}
+	if existing != first.GetTicketId() {
+		t.Errorf("existing_ticket_id = %q, want %q", existing, first.GetTicketId())
+	}
+}
+
+func TestInvalidRequestsReturnInvalidArgument(t *testing.T) {
+	f := newAPIFixture(t)
+	cases := map[string]*matchmakingv1.CreateTicketRequest{
+		"missing player":    {GameMode: "elimination"},
+		"comma in player":   {PlayerId: "has,comma", GameMode: "elimination"},
+		"player too long":   {PlayerId: strings.Repeat("x", 65), GameMode: "elimination"},
+		"missing mode":      {PlayerId: "ok-player"},
+		"unknown game mode": {PlayerId: "ok-player", GameMode: "unknown-mode"},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := f.client.CreateTicket(t.Context(), req)
+			st := status.Convert(err)
+			if st.Code() != codes.InvalidArgument {
+				t.Fatalf("code = %v, want InvalidArgument", st.Code())
+			}
+			hasFieldViolation := false
+			for _, d := range st.Details() {
+				if br, ok := d.(*errdetails.BadRequest); ok && len(br.GetFieldViolations()) > 0 {
+					hasFieldViolation = true
+				}
+			}
+			if !hasFieldViolation {
+				t.Error("missing google.rpc.BadRequest field violations")
+			}
+		})
+	}
+}
+
+func TestCancelThenGetShowsCancelled(t *testing.T) {
+	f := newAPIFixture(t)
+	tk := f.createTicket(t, "api-cancel", "elimination")
+
+	if _, err := f.client.CancelTicket(t.Context(), &matchmakingv1.CancelTicketRequest{TicketId: tk.GetTicketId()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := f.getTicket(t, tk.GetTicketId()).GetStatus(); got != matchmakingv1.TicketStatus_TICKET_STATUS_CANCELLED {
+		t.Errorf("status = %v, want CANCELLED", got)
+	}
+	_, err := f.client.CancelTicket(t.Context(), &matchmakingv1.CancelTicketRequest{TicketId: tk.GetTicketId()})
+	if code := status.Code(err); code != codes.FailedPrecondition {
+		t.Errorf("second cancel code = %v, want FailedPrecondition", code)
+	}
+}
+
+func TestUnknownTicketReturnsNotFound(t *testing.T) {
+	f := newAPIFixture(t)
+	_, err := f.client.GetTicket(t.Context(), &matchmakingv1.GetTicketRequest{TicketId: "nope"})
+	if code := status.Code(err); code != codes.NotFound {
+		t.Errorf("code = %v, want NotFound", code)
+	}
+}
+
+func TestListGameModes(t *testing.T) {
+	f := newAPIFixture(t)
+	res, err := f.client.ListGameModes(t.Context(), &matchmakingv1.ListGameModesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := res.GetGameModes()
+	if len(modes) != 2 || modes[0].GetName() != "duel" || modes[0].GetMaxWaitSeconds() != 20 {
+		t.Errorf("game modes = %v", modes)
+	}
+}
+
+func TestHealthAndMetricsRespond(t *testing.T) {
+	f := newAPIFixture(t)
+	f.createTicket(t, "api-metrics", "elimination")
+
+	hc, err := f.health.Check(t.Context(), &healthpb.HealthCheckRequest{Service: matchmakingv1.MatchmakingService_ServiceDesc.ServiceName})
+	if err != nil || hc.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		t.Errorf("grpc health = %v (err %v), want SERVING", hc.GetStatus(), err)
+	}
+
+	h := NewHTTPHandler(f.reg)
+	for path, want := range map[string]string{
+		"/healthz": "ok",
+		"/metrics": `matchmaker_tickets_created_total{game_mode="elimination"} 1`,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		body, _ := io.ReadAll(rec.Body)
+		if rec.Code != http.StatusOK || !strings.Contains(string(body), want) {
+			t.Errorf("GET %s = %d, body missing %q", path, rec.Code, want)
+		}
+	}
+}

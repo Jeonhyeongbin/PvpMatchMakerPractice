@@ -4,7 +4,7 @@ Kubernetes(minikube / GKE)에 올리는 매니페스트와 인프라 코드.
 
 | 경로 | 내용 | 상태 |
 |---|---|---|
-| `k8s/matchmaker.yaml` | 매치메이커 Deployment, Service, RBAC(할당 권한만), ConfigMap | 작성됨 |
+| `k8s/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP), RBAC(할당 권한만), ConfigMap | 작성됨 |
 | `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet (모드별 `agones.dev/fleet` 라벨) | D단계 |
 | `k8s/lyra-fleetautoscaler.yaml` | Buffer 정책 FleetAutoscaler | D단계 |
 | `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | E단계 |
@@ -17,7 +17,7 @@ Kubernetes(minikube / GKE)에 올리는 매니페스트와 인프라 코드.
 
 | 항목 | minikube | GKE |
 |---|---|---|
-| 매치메이커 노출 | NodePort 30080 | LoadBalancer 또는 Ingress |
+| 매치메이커 노출 | 클러스터 내부(ClusterIP). 직접 호출은 `kubectl port-forward` | 클러스터 내부. 외부 요청은 API 게이트웨이가 받음 |
 | Quilkin 노출 | NodePort | UDP LoadBalancer |
 | 이미지 | `minikube image build` | Artifact Registry |
 | 게임 서버 노드 | minikube 노드 1개 | Spot VM 노드 풀 |

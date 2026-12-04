@@ -1,0 +1,196 @@
+// Package config는 매치메이커 YAML 설정을 읽고 검증한다.
+// Kubernetes에서는 ConfigMap을 파일로 마운트해 쓴다.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
+)
+
+type Config struct {
+	// gRPC 서버 주소.
+	GRPCAddr string `json:"grpcAddr"`
+	// /healthz, /metrics를 여는 HTTP 주소.
+	HTTPAddr    string            `json:"httpAddr"`
+	Matchmaking MatchmakingConfig `json:"matchmaking"`
+	Allocation  AllocationConfig  `json:"allocation"`
+	Routing     RoutingConfig     `json:"routing"`
+}
+
+type MatchmakingConfig struct {
+	TickInterval          Duration                  `json:"tickInterval"`
+	QueueTimeout          Duration                  `json:"queueTimeout"`
+	TicketRetention       Duration                  `json:"ticketRetention"`
+	MaxAllocationAttempts int                       `json:"maxAllocationAttempts"`
+	NoCapacityBackoff     Duration                  `json:"noCapacityBackoff"`
+	GameModes             map[string]GameModeConfig `json:"gameModes"`
+}
+
+type GameModeConfig struct {
+	MinPlayers    int               `json:"minPlayers"`
+	MaxPlayers    int               `json:"maxPlayers"`
+	MaxWait       Duration          `json:"maxWait"`
+	FleetSelector map[string]string `json:"fleetSelector"`
+}
+
+type AllocatorMode string
+
+const (
+	// AllocatorFake는 Kubernetes 없이 고정 주소를 돌려준다. 로컬 개발·테스트용.
+	AllocatorFake AllocatorMode = "fake"
+	// AllocatorAgones는 Kubernetes API로 GameServerAllocation을 만든다.
+	AllocatorAgones AllocatorMode = "agones"
+)
+
+type AllocationConfig struct {
+	Mode AllocatorMode `json:"mode"`
+	// GameServer가 있는 네임스페이스.
+	Namespace string `json:"namespace"`
+	// GameServer 포트 중 클라이언트에 알려줄 포트 이름. 없으면 첫 번째 포트.
+	PortName string     `json:"portName"`
+	Fake     FakeConfig `json:"fake"`
+}
+
+type FakeConfig struct {
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+	// 0이면 무제한.
+	Capacity int `json:"capacity"`
+}
+
+type RoutingMode string
+
+const (
+	RoutingDirect  RoutingMode = "direct"
+	RoutingQuilkin RoutingMode = "quilkin"
+)
+
+type RoutingConfig struct {
+	Mode    RoutingMode   `json:"mode"`
+	Quilkin QuilkinConfig `json:"quilkin"`
+}
+
+type QuilkinConfig struct {
+	PublicHost       string `json:"publicHost"`
+	PublicPort       int    `json:"publicPort"`
+	TokenLengthBytes int    `json:"tokenLengthBytes"`
+	TokenAnnotation  string `json:"tokenAnnotation"`
+}
+
+// Default는 파일에 없는 항목에 쓰는 기본값이다. 게임 모드는 기본값이 없어서 파일에 꼭 적어야 한다.
+func Default() Config {
+	return Config{
+		GRPCAddr: ":9090",
+		HTTPAddr: ":8081",
+		Matchmaking: MatchmakingConfig{
+			TickInterval:          Duration(500 * time.Millisecond),
+			QueueTimeout:          Duration(120 * time.Second),
+			TicketRetention:       Duration(300 * time.Second),
+			MaxAllocationAttempts: 3,
+			NoCapacityBackoff:     Duration(2 * time.Second),
+		},
+		Allocation: AllocationConfig{
+			Mode:      AllocatorFake,
+			Namespace: "default",
+			PortName:  "default",
+			Fake:      FakeConfig{Address: "127.0.0.1", Port: 7777},
+		},
+		Routing: RoutingConfig{
+			Mode: RoutingDirect,
+			Quilkin: QuilkinConfig{
+				PublicPort:       7777,
+				TokenLengthBytes: 16,
+				TokenAnnotation:  "quilkin.dev/tokens",
+			},
+		},
+	}
+}
+
+// Load는 기본값 위에 YAML 파일을 덮어쓰고 검증한다.
+func Load(path string) (Config, error) {
+	cfg := Default()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+	if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
+		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("invalid config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func (c Config) Validate() error {
+	var errs []error
+	if err := c.MatchmakingOptions().Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("matchmaking: %w", err))
+	}
+	switch c.Allocation.Mode {
+	case AllocatorFake, AllocatorAgones:
+	default:
+		errs = append(errs, fmt.Errorf("allocation.mode must be %q or %q", AllocatorFake, AllocatorAgones))
+	}
+	switch c.Routing.Mode {
+	case RoutingDirect:
+	case RoutingQuilkin:
+		if strings.TrimSpace(c.Routing.Quilkin.PublicHost) == "" {
+			errs = append(errs, errors.New("routing.quilkin.publicHost is required when routing.mode is quilkin"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("routing.mode must be %q or %q", RoutingDirect, RoutingQuilkin))
+	}
+	if n := c.Routing.Quilkin.TokenLengthBytes; n < 8 || n > 64 {
+		errs = append(errs, errors.New("routing.quilkin.tokenLengthBytes must be between 8 and 64"))
+	}
+	return errors.Join(errs...)
+}
+
+// MatchmakingOptions는 설정을 매칭 도메인의 옵션으로 바꾼다.
+func (c Config) MatchmakingOptions() matchmaking.Options {
+	m := c.Matchmaking
+	modes := make(map[string]matchmaking.GameModeOptions, len(m.GameModes))
+	for name, gm := range m.GameModes {
+		modes[name] = matchmaking.GameModeOptions{
+			MinPlayers:    gm.MinPlayers,
+			MaxPlayers:    gm.MaxPlayers,
+			MaxWait:       time.Duration(gm.MaxWait),
+			FleetSelector: gm.FleetSelector,
+		}
+	}
+	return matchmaking.Options{
+		TickInterval:          time.Duration(m.TickInterval),
+		QueueTimeout:          time.Duration(m.QueueTimeout),
+		TicketRetention:       time.Duration(m.TicketRetention),
+		MaxAllocationAttempts: m.MaxAllocationAttempts,
+		NoCapacityBackoff:     time.Duration(m.NoCapacityBackoff),
+		GameModes:             modes,
+	}
+}
+
+// Duration은 YAML에서 "500ms", "20s" 같은 문자열로 적는 시간이다.
+type Duration time.Duration
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("duration must be a string like \"500ms\" or \"20s\": %w", err)
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(time.Duration(d).String()) }

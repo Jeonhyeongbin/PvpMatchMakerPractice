@@ -1,0 +1,39 @@
+# 매치메이커 설정. Kubernetes에서는 ConfigMap으로 이 파일을 덮어쓴다.
+grpcAddr: ":9090"
+httpAddr: ":8081"
+
+matchmaking:
+  tickInterval: 500ms
+  queueTimeout: 120s
+  ticketRetention: 300s
+  maxAllocationAttempts: 3
+  noCapacityBackoff: 2s
+  gameModes:
+    elimination:
+      minPlayers: 2
+      maxPlayers: 8
+      maxWait: 20s
+      fleetSelector:
+        agones.dev/fleet: lyra-elimination
+    controlpoints:
+      minPlayers: 2
+      maxPlayers: 8
+      maxWait: 20s
+      fleetSelector:
+        agones.dev/fleet: lyra-controlpoints
+
+allocation:
+  mode: fake # fake | agones
+  namespace: default
+  portName: default
+  fake:
+    address: 127.0.0.1
+    port: 7777
+
+routing:
+  mode: direct # direct | quilkin
+  quilkin:
+    publicHost: ""
+    publicPort: 7777
+    tokenLengthBytes: 16
+    tokenAnnotation: quilkin.dev/tokens

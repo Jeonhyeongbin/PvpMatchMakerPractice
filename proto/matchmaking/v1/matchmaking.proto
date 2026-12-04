@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package matchmaking.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/matchmaking/v1;matchmakingv1";
+
+// 매칭 티켓을 만들고 조회·취소하는 서비스.
+// 서비스끼리는 gRPC로 호출하고, 클라이언트(UE)는 API 게이트웨이가 google.api.http 주석으로 만든 HTTP/JSON 라우트를 쓴다.
+//
+// 오류 규칙 (gRPC 상태 → 게이트웨이 HTTP 상태):
+// - INVALID_ARGUMENT (400): 잘못된 player_id, game_mode. 상세는 google.rpc.BadRequest.
+// - ALREADY_EXISTS (409): 플레이어에게 활성 티켓이 이미 있음. 기존 티켓 ID는 google.rpc.ErrorInfo의 metadata["existing_ticket_id"].
+// - NOT_FOUND (404): 티켓이 없음.
+// - FAILED_PRECONDITION (400): 이미 할당 중이거나 끝난 티켓을 취소하려 함.
+service MatchmakingService {
+  // 설정된 게임 모드 목록.
+  rpc ListGameModes(ListGameModesRequest) returns (ListGameModesResponse) {
+    option (google.api.http) = {get: "/v1/gamemodes"};
+  }
+
+  // 대기열에 들어간다. 플레이어당 활성 티켓은 하나만 허용한다.
+  rpc CreateTicket(CreateTicketRequest) returns (CreateTicketResponse) {
+    option (google.api.http) = {
+      post: "/v1/tickets"
+      body: "*"
+    };
+  }
+
+  // 티켓 상태를 조회한다. 클라이언트는 MATCHED가 될 때까지 폴링한다.
+  rpc GetTicket(GetTicketRequest) returns (GetTicketResponse) {
+    option (google.api.http) = {get: "/v1/tickets/{ticket_id}"};
+  }
+
+  // 대기 중인 티켓을 취소한다.
+  rpc CancelTicket(CancelTicketRequest) returns (CancelTicketResponse) {
+    option (google.api.http) = {delete: "/v1/tickets/{ticket_id}"};
+  }
+}
+
+message GameMode {
+  string name = 1;
+  int32 min_players = 2;
+  int32 max_players = 3;
+  // 가장 오래 기다린 티켓이 이 시간을 넘기면 min_players 이상일 때 바로 매치를 만든다.
+  int32 max_wait_seconds = 4;
+}
+
+enum TicketStatus {
+  TICKET_STATUS_UNSPECIFIED = 0;
+  TICKET_STATUS_QUEUED = 1;
+  TICKET_STATUS_ALLOCATING = 2;
+  TICKET_STATUS_MATCHED = 3;
+  TICKET_STATUS_FAILED = 4;
+  TICKET_STATUS_CANCELLED = 5;
+  TICKET_STATUS_EXPIRED = 6;
+}
+
+// 클라이언트가 게임 서버에 접속하는 데 필요한 정보.
+message Assignment {
+  string match_id = 1;
+  string host = 2;
+  int32 port = 3;
+  // Quilkin 모드에서 클라이언트가 모든 UDP 패킷 끝에 붙여야 하는 토큰(base64). Direct 모드에서는 비어 있다.
+  string routing_token = 4;
+}
+
+message Ticket {
+  string ticket_id = 1;
+  string player_id = 2;
+  string game_mode = 3;
+  TicketStatus status = 4;
+  google.protobuf.Timestamp create_time = 5;
+  // status가 MATCHED일 때만 있다.
+  Assignment assignment = 6;
+  // status가 FAILED일 때만 있다.
+  string failure_reason = 7;
+}
+
+message ListGameModesRequest {}
+
+message ListGameModesResponse {
+  repeated GameMode game_modes = 1;
+}
+
+message CreateTicketRequest {
+  // 영문, 숫자, '_', '.', '-'만 허용하며 최대 64자. 게이트웨이 인증이 붙으면 토큰의 플레이어 ID로 채운다.
+  string player_id = 1;
+  // 대소문자를 구분하지 않는다.
+  string game_mode = 2;
+}
+
+message CreateTicketResponse {
+  Ticket ticket = 1;
+}
+
+message GetTicketRequest {
+  string ticket_id = 1;
+}
+
+message GetTicketResponse {
+  Ticket ticket = 1;
+}
+
+message CancelTicketRequest {
+  string ticket_id = 1;
+}
+
+message CancelTicketResponse {}

@@ -1,9 +1,9 @@
 # 매치메이커 배포 매니페스트 (GameServer와 같은 default 네임스페이스에 배포)
 #
-#   minikube image build -t matchmaker:dev matchmaker   (저장소 루트에서 실행)
+#   minikube image build -t matchmaker:dev -f services/matchmaker/Dockerfile .   (저장소 루트에서 실행)
 #   kubectl apply -f deploy/k8s/matchmaker.yaml
 #
-# 매칭 상태를 메모리에 두므로 replicas는 1로 유지한다. (수평 확장은 README의 "다음 단계" 참고)
+# 매칭 상태를 메모리에 두므로 replicas는 1로 유지한다. 여러 개로 늘리는 것은 M3(Redis, 리더 선출) 이후.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -35,40 +35,36 @@ roleRef:
   kind: Role
   name: matchmaker-allocator
 ---
-# /app/config/appsettings.json 으로 마운트되어 이미지 안의 기본 설정을 덮어쓴다.
+# /app/config/matchmaker.yaml 로 마운트되어 이미지 안의 기본 설정을 덮어쓴다.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: matchmaker-config
   namespace: default
 data:
-  appsettings.json: |
-    {
-      "Matchmaking": {
-        "GameModes": {
-          "elimination": {
-            "MinPlayers": 2,
-            "MaxPlayers": 8,
-            "MaxWaitSeconds": 20,
-            "FleetSelector": { "agones.dev/fleet": "lyra-elimination" }
-          },
-          "controlpoints": {
-            "MinPlayers": 2,
-            "MaxPlayers": 8,
-            "MaxWaitSeconds": 20,
-            "FleetSelector": { "agones.dev/fleet": "lyra-controlpoints" }
-          }
-        }
-      },
-      "Allocation": {
-        "Mode": "Agones",
-        "Namespace": "default",
-        "PortName": "default"
-      },
-      "Routing": {
-        "Mode": "Direct"
-      }
-    }
+  matchmaker.yaml: |
+    grpcAddr: ":9090"
+    httpAddr: ":8081"
+    matchmaking:
+      gameModes:
+        elimination:
+          minPlayers: 2
+          maxPlayers: 8
+          maxWait: 20s
+          fleetSelector:
+            agones.dev/fleet: lyra-elimination
+        controlpoints:
+          minPlayers: 2
+          maxPlayers: 8
+          maxWait: 20s
+          fleetSelector:
+            agones.dev/fleet: lyra-controlpoints
+    allocation:
+      mode: agones
+      namespace: default
+      portName: default
+    routing:
+      mode: direct
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -88,27 +84,29 @@ spec:
         app: matchmaker
       annotations:
         prometheus.io/scrape: "true"
-        prometheus.io/port: "8080"
+        prometheus.io/port: "8081"
         prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: matchmaker
+      # 종료 신호 후 진행 중인 요청을 마무리할 시간 (서비스 쪽 종료 대기는 10초).
+      terminationGracePeriodSeconds: 20
       containers:
         - name: matchmaker
           image: matchmaker:dev
           imagePullPolicy: IfNotPresent
           ports:
+            - name: grpc
+              containerPort: 9090
             - name: http
-              containerPort: 8080
+              containerPort: 8081
           volumeMounts:
             - name: config
               mountPath: /app/config
               readOnly: true
-            - name: tmp
-              mountPath: /tmp
+          # 준비 상태는 gRPC 헬스 체크로 본다. 종료 중에는 NOT_SERVING이 되어 트래픽이 빠진다.
           readinessProbe:
-            httpGet:
-              path: /healthz
-              port: http
+            grpc:
+              port: 9090
             periodSeconds: 5
           livenessProbe:
             httpGet:
@@ -118,33 +116,37 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 128Mi
+              memory: 64Mi
             limits:
-              memory: 256Mi
+              memory: 128Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             runAsNonRoot: true
+            runAsUser: 65532 # distroless nonroot
+            capabilities:
+              drop: ["ALL"]
       volumes:
         - name: config
           configMap:
             name: matchmaker-config
-        - name: tmp
-          emptyDir: {}
 ---
-# 로컬(minikube)에서는 NodePort로 노출한다: http://$(minikube ip):30080
-# GKE에서는 type: LoadBalancer 로 바꾸거나 Ingress를 붙인다.
+# 클라이언트는 API 게이트웨이를 거쳐 들어오므로 매치메이커는 클러스터 안에만 연다.
+# 로컬에서 직접 호출할 때: kubectl port-forward svc/matchmaker 9090:9090
 apiVersion: v1
 kind: Service
 metadata:
   name: matchmaker
   namespace: default
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: matchmaker
   ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+      appProtocol: kubernetes.io/h2c
     - name: http
-      port: 80
+      port: 8081
       targetPort: http
-      nodePort: 30080
