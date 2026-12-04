@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>매치메이커 구조</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: 엔지니어링 레퍼런스, 조밀하고 정돈된 데이터시트
+   IDEA 서비스 데이터시트. 코발트 타이틀 스트립 아래 정확한 패널들
+   PICTURE 세 줄(요청 경로, 공유 상태, 매칭 루프)로 나눈 컴포넌트 배선도
+   COLOUR 흰 바탕, 먹색, 코발트(매칭 루프), 마젠타(실패 경로), 옅은 코발트 존
+   TYPE Space Grotesk 600 + Inter, 코드는 JetBrains Mono
+   LAYOUT 상단 스트립에 제목과 핵심 수치, 바로 아래 전체 폭 배선도. 폰에서는 그림만 가로 스크롤 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0d1017,#e6e9f3);--mute:light-dark(#4b5269,#9ba3bd);--co:light-dark(#1240e0,#7d97ff);--strip:light-dark(#1240e0,#18267a);--zone:light-dark(#eef2ff,#11182f);--line:light-dark(#c6cee9,#2c3659);--warn:light-dark(#c0175d,#ff7eaa);--code:light-dark(#f4f6fd,#0e1325);--panel:light-dark(#ffffff,#0f1427)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-size:clamp(34px,5vw,50px);font-weight:700;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);font-weight:600;margin-bottom:10px;text-wrap:balance}
+h3{font-size:18px;font-weight:600;margin:0 0 8px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:var(--co)}
+code{font:14px/1.5 "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.strip{background:var(--strip);color:#fff}
+.strip p{color:#dfe6ff;font-size:17px;margin-top:14px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:1px;margin-top:26px;background:rgba(255,255,255,.25);border:1px solid rgba(255,255,255,.25)}
+.figs div{background:var(--strip);padding:12px 14px}
+.figs b{display:block;font:600 30px/1 "Space Grotesk",sans-serif}
+.figs span{font-size:14px;color:#dfe6ff}
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg);overflow-x:auto}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border:1px solid var(--line);border-radius:999px}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--co);color:var(--co);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.diagram{overflow-x:auto;border:1px solid var(--line);background:var(--panel);margin-top:16px}
+.diagram svg{display:block;width:100%;height:auto}
+.wide{min-width:960px}
+.mid{min-width:820px}
+figcaption{font-size:14px;color:var(--mute);margin-top:10px;max-width:90ch}
+svg text{font-family:Inter,system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+svg .zn{fill:var(--zone)}
+svg .zl{font-size:12px;fill:var(--mute);font-weight:600}
+svg .bx{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+svg .core{stroke:var(--co);stroke-width:2.5}
+svg .ext{stroke-dasharray:5 4}
+svg .ti{font-size:15px;font-weight:600}
+svg .su{font-size:12px;fill:var(--mute)}
+svg .lb{font-size:12px;fill:var(--mute)}
+svg .lbc{font-size:12px;fill:var(--co);font-weight:600}
+svg .lbw{font-size:12px;fill:var(--warn);font-weight:600}
+svg .ar{stroke:var(--mute);stroke-width:1.5;fill:none}
+svg .arc{stroke:var(--co);stroke-width:2;fill:none}
+svg .arw{stroke:var(--warn);stroke-width:1.8;fill:none;stroke-dasharray:6 4}
+svg .mk{fill:var(--mute)}
+svg .mkc{fill:var(--co)}
+svg .mkw{fill:var(--warn)}
+svg .life{stroke:var(--line);stroke-dasharray:3 4}
+svg .ph{fill:var(--zone)}
+svg .okb{fill:var(--panel);stroke:var(--co);stroke-width:2.5}
+svg .badb{fill:var(--panel);stroke:var(--warn);stroke-width:2.5}
+svg .endb{fill:var(--panel);stroke:var(--mute);stroke-width:1.5;stroke-dasharray:5 4}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.panel{border:1px solid var(--line);background:var(--panel);padding:18px}
+.panel p:last-child{margin-bottom:0}
+.code{position:relative;margin:10px 0 0}
+.code pre{margin:0;background:var(--code);border:1px solid var(--line);padding:14px 16px;overflow-x:auto;font:13.5px/1.55 "JetBrains Mono",ui-monospace,monospace;tab-size:4}
+.code .cp{position:absolute;top:6px;right:6px;font:13px Inter,sans-serif;min-height:32px;padding:4px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.code .cp:focus-visible{outline:2px solid var(--co)}
+.code .file{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.cm{color:var(--mute)}
+.kw{color:var(--co)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;font-size:14px;color:var(--mute)}
+td code{font-size:13.5px}
+.nw{white-space:nowrap}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:4px;border:1px solid currentColor;white-space:nowrap}
+.t-ok{color:var(--co)}
+.t-bad{color:var(--warn)}
+.t-mu{color:var(--mute)}
+.rules{display:grid;gap:10px;margin-top:14px}
+.rule{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:14px 16px}
+@media(max-width:700px){.rule{grid-template-columns:minmax(0,1fr)}}
+.q{display:flex;flex-wrap:wrap;gap:6px}
+.q i{font-style:normal;display:inline-grid;place-items:center;width:42px;height:42px;border-radius:50%;border:2px solid var(--line);font-size:12px;color:var(--mute);background:var(--zone)}
+.q i.take{border-color:var(--co);color:var(--co);font-weight:600}
+.q i.old{background:var(--co);color:#fff;border-color:var(--co)}
+.rule .why{font-size:14px;color:var(--mute)}
+.rule .res{font-weight:600}
+ul{margin:0 0 12px;padding-left:1.2em}
+li{margin-bottom:6px}
+.alt{background:var(--zone)}
+.foot{font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left;flex:none}}
+@media(prefers-reduced-motion:no-preference){.tok{animation:run 6s linear infinite}}
+@keyframes run{0%{offset-distance:0%}100%{offset-distance:100%}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="mc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkc" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="mw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mkw" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+</svg>
+
+<header class="band strip">
+  <div class="wrap">
+    <h1>매치메이커는 HTTP 요청과 매칭 루프가<br>인메모리 큐 하나를 공유하는 구조다</h1>
+    <p>플레이어는 티켓을 만들고 폴링만 한다. 실제 매칭은 0.5초마다 도는 백그라운드 루프가 큐에서 인원을 꺼내 Agones에 서버를 할당받고, 결과를 티켓에 적어 둔다. 할당 방식(Fake / Agones)과 접속 방식(Direct / Quilkin)은 설정 하나로 바뀐다.</p>
+    <div class="figs">
+      <div><b>6</b><span>HTTP 엔드포인트</span></div>
+      <div><b>6</b><span>티켓 상태</span></div>
+      <div><b>2쌍</b><span>교체 가능한 구현</span></div>
+      <div><b>32</b><span>통과한 테스트</span></div>
+    </div>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="섹션">
+  <a href="#arch">구조</a><a href="#flow">요청 흐름</a><a href="#states">티켓 상태</a><a href="#rules">매칭 규칙</a><a href="#results">할당 결과</a><a href="#adapters">교체 가능한 구현</a><a href="#concurrency">동시성</a><a href="#files">파일</a><a href="#api">API</a><a href="#tests">테스트</a><a href="#limits">한계</a>
+</nav>
+
+<section class="band" id="arch">
+  <div class="wrap">
+    <h2>세 줄로 나뉜 구성 요소</h2>
+    <p>위 줄은 HTTP 요청을 처리하는 쪽, 아래 줄은 백그라운드 매칭 루프다. 두 쪽은 서로를 직접 부르지 않고 가운데 줄의 <b>티켓 저장소와 큐</b>만 함께 쓴다. 코발트 선이 매칭 루프의 경로다.</p>
+    <figure style="margin:0">
+      <div class="diagram">
+        <svg class="wide" viewBox="0 0 1100 540" role="img" aria-label="요청 경로는 TicketEndpoints와 TicketService를 거쳐 TicketStore와 MatchmakingQueues에 쓰고, 매칭 루프는 MatchmakingWorker가 MatchmakingEngine을 호출해 큐에서 인원을 꺼내 라우터와 할당기를 거쳐 Agones에 서버를 요청한다">
+          <rect class="zn" x="190" y="20" width="900" height="135" rx="6"/>
+          <rect class="zn" x="190" y="180" width="900" height="130" rx="6"/>
+          <rect class="zn" x="190" y="340" width="900" height="185" rx="6"/>
+          <text class="zl" x="202" y="40">요청 경로 · HTTP 스레드</text>
+          <text class="zl" x="202" y="200">공유 상태 · 인메모리</text>
+          <text class="zl" x="202" y="360">매칭 루프 · 백그라운드</text>
+
+          <rect class="bx ext" x="20" y="55" width="150" height="80" rx="6"/>
+          <text class="ti" x="95" y="90" text-anchor="middle">Lyra 클라이언트</text>
+          <text class="su" x="95" y="110" text-anchor="middle">티켓 생성 후 폴링</text>
+
+          <rect class="bx" x="215" y="50" width="200" height="94" rx="6"/>
+          <text class="ti" x="230" y="74">TicketEndpoints</text>
+          <text class="su" x="230" y="96">POST /v1/tickets</text>
+          <text class="su" x="230" y="113">GET /v1/tickets/{id}</text>
+          <text class="su" x="230" y="130">DELETE /v1/tickets/{id}</text>
+
+          <rect class="bx" x="480" y="60" width="180" height="72" rx="6"/>
+          <text class="ti" x="570" y="91" text-anchor="middle">TicketService</text>
+          <text class="su" x="570" y="111" text-anchor="middle">생성 · 조회 · 취소</text>
+
+          <rect class="bx" x="890" y="60" width="180" height="72" rx="6"/>
+          <text class="ti" x="980" y="91" text-anchor="middle">MatchmakingMetrics</text>
+          <text class="su" x="980" y="111" text-anchor="middle">GET /metrics → Prometheus</text>
+
+          <rect class="bx" x="480" y="215" width="180" height="72" rx="6"/>
+          <text class="ti" x="570" y="246" text-anchor="middle">TicketStore</text>
+          <text class="su" x="570" y="266" text-anchor="middle">티켓 · 플레이어별 활성 티켓</text>
+
+          <rect class="bx" x="720" y="215" width="200" height="72" rx="6"/>
+          <text class="ti" x="820" y="246" text-anchor="middle">MatchmakingQueues</text>
+          <text class="su" x="820" y="266" text-anchor="middle">게임 모드별 FIFO 큐</text>
+
+          <rect class="bx" x="215" y="400" width="200" height="72" rx="6"/>
+          <text class="ti" x="315" y="431" text-anchor="middle">MatchmakingWorker</text>
+          <text class="su" x="315" y="451" text-anchor="middle">PeriodicTimer 500ms</text>
+
+          <rect class="bx core" x="480" y="400" width="180" height="72" rx="6"/>
+          <text class="ti" x="570" y="431" text-anchor="middle">MatchmakingEngine</text>
+          <text class="su" x="570" y="451" text-anchor="middle">RunOnceAsync()</text>
+
+          <rect class="bx" x="730" y="375" width="190" height="62" rx="6"/>
+          <text class="ti" x="825" y="402" text-anchor="middle">IConnectionRouter</text>
+          <text class="su" x="825" y="421" text-anchor="middle">Direct | Quilkin</text>
+
+          <rect class="bx" x="730" y="452" width="190" height="62" rx="6"/>
+          <text class="ti" x="825" y="479" text-anchor="middle">IGameServerAllocator</text>
+          <text class="su" x="825" y="498" text-anchor="middle">Fake | Agones</text>
+
+          <rect class="bx ext" x="975" y="452" width="115" height="62" rx="6"/>
+          <text class="ti" x="1032" y="479" text-anchor="middle">Agones</text>
+          <text class="su" x="1032" y="498" text-anchor="middle">Kubernetes API</text>
+
+          <line class="ar" x1="170" y1="95" x2="213" y2="95" marker-end="url(#m)"/>
+          <text class="lb" x="192" y="86" text-anchor="middle">HTTP</text>
+          <line class="ar" x1="415" y1="96" x2="478" y2="96" marker-end="url(#m)"/>
+          <text class="lb" x="447" y="87" text-anchor="middle">호출</text>
+          <line class="ar" x1="570" y1="132" x2="570" y2="213" marker-end="url(#m)"/>
+          <text class="lb" x="580" y="177">TryAdd · Get</text>
+          <line class="ar" x1="660" y1="118" x2="770" y2="213" marker-end="url(#m)"/>
+          <text class="lb" x="730" y="160">Enqueue · Remove</text>
+          <line class="ar" x1="660" y1="96" x2="888" y2="96" marker-end="url(#m)"/>
+          <text class="lb" x="775" y="87" text-anchor="middle">생성 · 완료 수 기록</text>
+
+          <line class="arc" x1="415" y1="436" x2="478" y2="436" marker-end="url(#mc)"/>
+          <text class="lbc" x="447" y="427" text-anchor="middle">틱</text>
+          <line class="arc" x1="570" y1="400" x2="570" y2="289" marker-end="url(#mc)"/>
+          <text class="lbc" x="580" y="332">Release · Purge</text>
+          <line class="arc" x1="640" y1="400" x2="790" y2="289" marker-end="url(#mc)"/>
+          <text class="lbc" x="726" y="330">TryTakeMatch · ReturnToFront</text>
+          <line class="arc" x1="660" y1="420" x2="728" y2="406" marker-end="url(#mc)"/>
+          <text class="lbc" x="694" y="398" text-anchor="middle">Prepare</text>
+          <line class="arc" x1="660" y1="452" x2="728" y2="480" marker-end="url(#mc)"/>
+          <text class="lbc" x="690" y="490" text-anchor="middle">Allocate</text>
+          <line class="arc" x1="920" y1="483" x2="973" y2="483" marker-end="url(#mc)"/>
+          <text class="lbc" x="947" y="474" text-anchor="middle">할당</text>
+        </svg>
+      </div>
+      <figcaption>엔진도 할당 결과, 소요 시간, 큐 크기를 MatchmakingMetrics에 기록한다(그림에서는 선을 생략). 점선 상자는 서비스 바깥이다.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band alt" id="flow">
+  <div class="wrap">
+    <h2>티켓 하나가 매칭되기까지</h2>
+    <p>클라이언트 요청은 티켓을 큐에 넣고 바로 돌아온다. 할당은 클라이언트 요청과 무관한 시점에 매칭 루프가 처리하고, 클라이언트는 다음 폴링에서 결과를 읽는다.</p>
+    <figure style="margin:0">
+      <div class="diagram"><svg id="seq" class="wide" role="img" aria-label="POST로 티켓이 큐에 들어가고, 매칭 루프가 큐에서 꺼내 라우터와 할당기를 거쳐 Agones에서 서버를 받은 뒤 티켓을 Matched로 바꾸고, 클라이언트가 GET으로 접속 정보를 받는 순서"></svg></div>
+      <figcaption>Direct 모드에서는 Prepare가 빈 결과를 돌려주고, CreateAssignment가 게임 서버 주소를 그대로 넣는다. Quilkin 모드에서는 플레이어별 토큰을 만들고 프록시 주소를 넣는다.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="states">
+  <div class="wrap">
+    <h2>티켓은 여섯 상태 중 하나이고, 전이는 원자적이다</h2>
+    <p>상태는 <code>Ticket</code>의 <code>Try*</code> 메서드로만 바뀐다. 각 메서드는 잠금 안에서 "지금 상태가 X일 때만 Y로"를 확인하므로, 두 스레드가 같은 티켓을 동시에 바꾸려 해도 하나만 성공한다.</p>
+    <figure style="margin:0">
+      <div class="diagram">
+        <svg class="mid" viewBox="0 0 1080 320" role="img" aria-label="Queued에서 할당 시작 시 Allocating, Allocated면 Matched, 오류 한도 초과면 Failed, NoCapacity나 일시 오류면 다시 Queued로 돌아가고, Queued에서 DELETE면 Cancelled, 시간 초과면 Expired">
+          <rect class="endb" x="20" y="50" width="160" height="56" rx="8"/>
+          <text class="ti" x="100" y="83" text-anchor="middle">Cancelled</text>
+          <rect class="endb" x="20" y="214" width="160" height="56" rx="8"/>
+          <text class="ti" x="100" y="247" text-anchor="middle">Expired</text>
+          <rect class="bx" x="270" y="132" width="160" height="56" rx="8"/>
+          <text class="ti" x="350" y="165" text-anchor="middle">Queued</text>
+          <rect class="bx core" x="590" y="132" width="160" height="56" rx="8"/>
+          <text class="ti" x="670" y="165" text-anchor="middle">Allocating</text>
+          <rect class="okb" x="900" y="50" width="160" height="56" rx="8"/>
+          <text class="ti" x="980" y="83" text-anchor="middle">Matched</text>
+          <rect class="badb" x="900" y="214" width="160" height="56" rx="8"/>
+          <text class="ti" x="980" y="247" text-anchor="middle">Failed</text>
+
+          <line class="ar" x1="270" y1="150" x2="182" y2="86" marker-end="url(#m)"/>
+          <text class="lb" x="228" y="104" text-anchor="middle">DELETE</text>
+          <line class="ar" x1="270" y1="172" x2="182" y2="236" marker-end="url(#m)"/>
+          <text class="lb" x="236" y="232" text-anchor="middle">시간 초과</text>
+          <line class="arc" x1="430" y1="160" x2="588" y2="160" marker-end="url(#mc)"/>
+          <text class="lbc" x="510" y="150" text-anchor="middle">할당 시작</text>
+          <line class="arc" x1="750" y1="150" x2="898" y2="84" marker-end="url(#mc)"/>
+          <text class="lbc" x="812" y="102" text-anchor="middle">Allocated</text>
+          <line class="arw" x1="750" y1="172" x2="898" y2="236" marker-end="url(#mw)"/>
+          <text class="lbw" x="842" y="232" text-anchor="middle">오류 한도 초과</text>
+          <path class="arw" d="M670,188 C670,282 350,282 350,190" marker-end="url(#mw)"/>
+          <text class="lbw" x="510" y="300" text-anchor="middle">NoCapacity · 일시 오류: 원래 순서대로 큐 맨 앞으로</text>
+        </svg>
+      </div>
+      <figcaption>점선 상자(Cancelled, Expired)와 Matched, Failed가 완료 상태다. 완료되면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남는다.</figcaption>
+    </figure>
+    <div class="cols" style="margin-top:22px">
+      <table class="stack">
+        <thead><tr><th>전이</th><th>메서드</th><th>누가 호출하나</th></tr></thead>
+        <tbody>
+          <tr><td class="nw">Queued → Allocating</td><td><code>TryBeginAllocation</code></td><td>엔진 (큐에서 꺼낸 직후)</td></tr>
+          <tr><td class="nw">Allocating → Matched</td><td><code>TryAssign</code></td><td>엔진 (할당 성공)</td></tr>
+          <tr><td class="nw">Allocating → Queued</td><td><code>TryReturnToQueue</code></td><td>엔진 (용량 부족, 일시 오류)</td></tr>
+          <tr><td class="nw">Allocating → Failed</td><td><code>TryFail</code></td><td>엔진 (시도 횟수 초과)</td></tr>
+          <tr><td class="nw">Queued → Cancelled</td><td><code>TryCancel</code></td><td>TicketService (DELETE)</td></tr>
+          <tr><td class="nw">Queued → Expired</td><td><code>TryExpire</code></td><td>엔진 (대기 120초 초과)</td></tr>
+        </tbody>
+      </table>
+      <div class="code"><span class="file">Matchmaking/Ticket.cs</span><button class="cp" type="button">복사</button><pre><code>public bool TryBeginAllocation()
+{
+    lock (_gate)
+    {
+        if (_status != TicketStatus.Queued) return false;
+        _status = TicketStatus.Allocating;
+        _allocationAttempts++;
+        return true;
+    }
+}</code></pre></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="rules">
+  <div class="wrap">
+    <h2>매치는 "꽉 찼거나, 충분히 기다렸거나" 둘 중 하나일 때 만들어진다</h2>
+    <p><code>MatchmakingQueue.TryTakeMatch</code>가 판단한다. 아래 예시는 기본값인 MinPlayers 2, MaxPlayers 8, MaxWaitSeconds 20 기준이고, 원 안의 숫자는 대기한 초다.</p>
+    <div class="rules">
+      <div class="rule">
+        <div class="q"><i class="take">31</i><i class="take">28</i><i class="take">25</i><i class="take">19</i><i class="take">12</i><i class="take">8</i><i class="take">4</i><i class="take">1</i><i>0</i></div>
+        <div class="why">대기 9명, MaxPlayers(8) 이상</div>
+        <div class="res t-ok">앞의 8명으로 즉시 매치. 1명은 남는다</div>
+      </div>
+      <div class="rule">
+        <div class="q"><i class="take old">21</i><i class="take">14</i><i class="take">3</i></div>
+        <div class="why">대기 3명, 가장 오래 기다린 21초가 20초 이상</div>
+        <div class="res t-ok">3명 전원으로 매치</div>
+      </div>
+      <div class="rule">
+        <div class="q"><i>17</i><i>6</i></div>
+        <div class="why">대기 2명이지만 가장 오래 기다린 게 17초</div>
+        <div class="res t-mu">대기. 3초 뒤 매치된다</div>
+      </div>
+      <div class="rule">
+        <div class="q"><i>95</i></div>
+        <div class="why">대기 1명, MinPlayers(2) 미만</div>
+        <div class="res t-bad">매치하지 않음. 120초가 지나면 Expired</div>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:22px">
+      <div class="code"><span class="file">Matchmaking/MatchmakingQueue.cs</span><button class="cp" type="button">복사</button><pre><code>if (count >= Options.MaxPlayers)
+{
+    take = Options.MaxPlayers;
+}
+else if (count >= Options.MinPlayers &amp;&amp;
+         now - _tickets.First!.Value.CreatedAt
+             >= TimeSpan.FromSeconds(Options.MaxWaitSeconds))
+{
+    take = count;
+}
+else
+{
+    return [];
+}</code></pre></div>
+      <div class="code"><span class="file">Matchmaking/MatchmakingEngine.cs · ProcessQueueAsync</span><button class="cp" type="button">복사</button><pre><code>while (!cancellationToken.IsCancellationRequested)
+{
+    var candidates = queue.TryTakeMatch(time.GetUtcNow());
+    if (candidates.Count == 0) return;
+
+    <span class="cm">// 큐에서 꺼내는 사이 취소된 티켓은 버린다.</span>
+    var players = candidates.Where(t => t.TryBeginAllocation()).ToList();
+    if (players.Count &lt; queue.Options.MinPlayers)
+    {
+        ReturnToQueue(queue, players);
+        return;
+    }
+
+    if (!await TryAllocateMatchAsync(queue, players, cancellationToken))
+        return;
+}</code></pre></div>
+    </div>
+    <p style="margin-top:14px">대기 시간은 티켓이 처음 만들어진 시각부터 잰다. 할당에 실패해 큐로 돌아온 티켓도 원래 시각을 유지하므로, 다음 틱에서 우선권을 갖는다.</p>
+  </div>
+</section>
+
+<section class="band" id="results">
+  <div class="wrap">
+    <h2>할당 결과는 세 가지이고, 실패해도 플레이어 순서는 지켜진다</h2>
+    <div class="cols">
+      <table class="stack">
+        <thead><tr><th>결과</th><th>티켓 처리</th><th>그 모드의 다음 시도</th></tr></thead>
+        <tbody>
+          <tr><td><span class="tag t-ok">Allocated</span></td><td>전원 Matched, 접속 정보 기록, 플레이어 잠금 해제</td><td>같은 틱에서 바로 다음 매치 시도</td></tr>
+          <tr><td><span class="tag t-mu">NoCapacity</span></td><td>전원 Queued로 되돌려 큐 맨 앞에 원래 순서대로</td><td>2초 쉼 (Fleet 확장 대기)</td></tr>
+          <tr><td><span class="tag t-bad">Error</span></td><td>시도 횟수가 3회에 도달한 티켓은 Failed, 나머지는 큐 맨 앞으로</td><td>2초 쉼</td></tr>
+        </tbody>
+      </table>
+      <div class="panel">
+        <h3>Agones 응답을 이렇게 해석한다</h3>
+        <p><code>status.state</code>가 <code>Allocated</code>면 <code>gameServerName</code>, <code>address</code>, 이름이 <code>default</code>인 포트를 꺼낸다. 이름이 맞는 포트가 없으면 첫 번째 포트를 쓴다.</p>
+        <p><code>UnAllocated</code>는 Ready 서버가 없다는 뜻이라 NoCapacity로, <code>Contention</code>과 응답 형식 오류, Kubernetes API 오류는 다시 시도할 수 있는 Error로 바꾼다.</p>
+        <p>쉬는 동안 다른 게임 모드는 영향을 받지 않는다. 백오프는 모드별로 따로 관리한다.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="adapters">
+  <div class="wrap">
+    <h2>바깥과 닿는 두 지점은 인터페이스 뒤에 있다</h2>
+    <p>할당기와 라우터는 앱이 시작할 때 설정값을 보고 구현 하나를 골라 등록한다. 엔진은 어느 구현이 붙었는지 모른다. 그래서 같은 코드로 로컬(Fake, Direct), minikube(Agones, Direct), 최종 구성(Agones, Quilkin)을 모두 돌린다.</p>
+    <div class="cols">
+      <div class="panel">
+        <h3>IGameServerAllocator · <code>Allocation:Mode</code></h3>
+        <table>
+          <tbody>
+            <tr><td class="nw"><b>Fake</b></td><td>쿠버네티스 없이 설정한 주소(기본 127.0.0.1:7777)를 돌려준다. <code>Capacity</code>를 주면 그 수를 넘을 때 NoCapacity를 흉내 낸다.</td></tr>
+            <tr><td class="nw"><b>Agones</b></td><td>Kubernetes API로 <code>GameServerAllocation</code>을 만든다. 클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig로 인증한다.</td></tr>
+          </tbody>
+        </table>
+        <div class="code"><span class="file">Allocation/AgonesGameServerAllocator.cs (요약)</span><button class="cp" type="button">복사</button><pre><code>new
+{
+    apiVersion = "allocation.agones.dev/v1",
+    kind = "GameServerAllocation",
+    spec = new
+    {
+        selectors = new[] { new { matchLabels = request.Selector } },
+        metadata = new
+        {
+            labels = request.Labels,           <span class="cm">// match-id, game-mode</span>
+            annotations = request.Annotations, <span class="cm">// players, quilkin.dev/tokens</span>
+        },
+    },
+};</code></pre></div>
+      </div>
+      <div class="panel">
+        <h3>IConnectionRouter · <code>Routing:Mode</code></h3>
+        <table>
+          <tbody>
+            <tr><td class="nw"><b>Direct</b></td><td>게임 서버의 노드 IP와 포트를 그대로 준다. 토큰 없음.</td></tr>
+            <tr><td class="nw"><b>Quilkin</b></td><td>플레이어마다 16바이트 토큰을 만들어 GameServer 어노테이션에 등록하고, 클라이언트에는 프록시 주소와 자기 토큰만 준다.</td></tr>
+          </tbody>
+        </table>
+        <div class="code"><span class="file">Routing/ConnectionRouting.cs · QuilkinConnectionRouter.Prepare</span><button class="cp" type="button">복사</button><pre><code>foreach (var player in players)
+{
+    tokens[player.Id] = Convert.ToBase64String(
+        RandomNumberGenerator.GetBytes(_options.TokenLengthBytes));
+}
+
+var annotations = new Dictionary&lt;string, string&gt;
+{
+    [_options.TokenAnnotation] = string.Join(',', tokens.Values),
+};</code></pre></div>
+      </div>
+    </div>
+    <div class="code" style="margin-top:20px"><span class="file">Allocation/AllocationServiceCollectionExtensions.cs</span><button class="cp" type="button">복사</button><pre><code>var mode = section.GetValue(nameof(AllocationOptions.Mode), AllocatorMode.Fake);
+if (mode == AllocatorMode.Agones)
+{
+    services.AddSingleton&lt;IKubernetes&gt;(_ => new Kubernetes(KubernetesClientConfiguration.BuildDefaultConfig()));
+    services.AddSingleton&lt;IGameServerAllocator, AgonesGameServerAllocator&gt;();
+}
+else
+{
+    services.AddSingleton&lt;IGameServerAllocator, FakeGameServerAllocator&gt;();
+}</code></pre></div>
+  </div>
+</section>
+
+<section class="band" id="concurrency">
+  <div class="wrap">
+    <h2>잠금은 작게, 각자 자기 데이터만</h2>
+    <p>전역 잠금 없이 객체마다 자기 잠금을 둔다. 잠금 안에서는 메모리 작업만 하고, Agones 호출 같은 느린 작업은 잠금 밖에서 한다.</p>
+    <div class="cols">
+      <table class="stack">
+        <thead><tr><th>객체</th><th>보호하는 것</th><th>방식</th></tr></thead>
+        <tbody>
+          <tr><td><code>Ticket</code></td><td>상태, 시도 횟수, 결과</td><td>티켓마다 <code>Lock</code></td></tr>
+          <tr><td><code>MatchmakingQueue</code></td><td>대기열 순서</td><td>큐마다 <code>Lock</code> + <code>LinkedList</code></td></tr>
+          <tr><td><code>TicketStore</code></td><td>티켓 목록, 플레이어별 활성 티켓</td><td><code>ConcurrentDictionary</code> + 플레이어 인덱스 잠금</td></tr>
+          <tr><td><code>MatchmakingEngine</code></td><td>모드별 백오프 시각</td><td><code>ConcurrentDictionary</code></td></tr>
+        </tbody>
+      </table>
+      <div class="panel">
+        <h3>취소와 할당이 겹치면</h3>
+        <p>엔진이 큐에서 티켓 3장을 꺼낸 직후, 플레이어 한 명이 DELETE를 보냈다고 하자.</p>
+        <ul>
+          <li>DELETE 쪽 <code>TryCancel</code>이 먼저면 Cancelled가 되고, 엔진의 <code>TryBeginAllocation</code>은 실패해 그 티켓을 버린다. 나머지 2명이 MinPlayers 이상이면 2명으로 매치한다.</li>
+          <li>엔진이 먼저면 Allocating이 되고, DELETE는 <code>409 Conflict</code>를 받는다.</li>
+        </ul>
+        <p>이 경합은 <code>Ticket_cancelled_while_taken_from_queue_is_dropped_from_match</code> 테스트로 확인한다.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="files">
+  <div class="wrap">
+    <h2>파일별 책임</h2>
+    <p>경로는 <code>matchmaker/src/Matchmaker.Api/</code> 기준이다.</p>
+    <table class="stack">
+      <thead><tr><th>파일</th><th>책임</th></tr></thead>
+      <tbody>
+        <tr><td><code>Program.cs</code></td><td>설정 바인딩과 검증, DI 등록, 엔드포인트·헬스 체크·지표 연결</td></tr>
+        <tr><td><code>Endpoints/TicketEndpoints.cs</code></td><td>HTTP 계약(요청·응답 DTO), 입력 검증, 결과를 HTTP 상태 코드로 변환</td></tr>
+        <tr><td><code>Matchmaking/TicketService.cs</code></td><td>티켓 생성(모드 확인, 중복 방지), 조회, 취소</td></tr>
+        <tr><td><code>Matchmaking/Ticket.cs</code></td><td>티켓 상태와 원자적 전이, 일관된 스냅숏</td></tr>
+        <tr><td><code>Matchmaking/TicketStore.cs</code></td><td>티켓 보관, 플레이어당 활성 티켓 1개 보장, 오래된 티켓 정리</td></tr>
+        <tr><td><code>Matchmaking/MatchmakingQueue.cs</code></td><td>모드별 FIFO 큐, 매치 판단, 맨 앞으로 되돌리기, 만료 대상 꺼내기</td></tr>
+        <tr><td><code>Matchmaking/MatchmakingEngine.cs</code></td><td>틱 한 번의 로직: 만료, 정리, 매치 구성, 할당, 결과 반영, 백오프</td></tr>
+        <tr><td><code>Matchmaking/MatchmakingWorker.cs</code></td><td>주기 타이머로 엔진 실행, 한 틱의 예외가 루프를 멈추지 않게 함</td></tr>
+        <tr><td><code>Matchmaking/MatchmakingOptions.cs</code></td><td>틱 주기, 타임아웃, 재시도, 게임 모드별 인원과 Fleet 선택 라벨</td></tr>
+        <tr><td><code>Allocation/*.cs</code></td><td>할당 인터페이스와 결과 타입, Fake·Agones 구현, 응답 파서, DI 등록</td></tr>
+        <tr><td><code>Routing/ConnectionRouting.cs</code></td><td>라우터 인터페이스, Direct·Quilkin 구현, 설정 검증, DI 등록</td></tr>
+        <tr><td><code>Observability/MatchmakingMetrics.cs</code></td><td>Prometheus 카운터, 히스토그램, 게이지</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="api">
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <h2>API</h2>
+        <table class="stack">
+          <thead><tr><th>요청</th><th>응답</th></tr></thead>
+          <tbody>
+            <tr><td><code>GET /v1/gamemodes</code></td><td>모드 이름과 인원 규칙</td></tr>
+            <tr><td><code>POST /v1/tickets</code></td><td><span class="nw">201</span> 티켓 · <span class="nw">409</span> 기존 티켓 ID · <span class="nw">400</span> 검증 실패</td></tr>
+            <tr><td><code>GET /v1/tickets/{id}</code></td><td><span class="nw">200</span> 상태와 접속 정보 · <span class="nw">404</span></td></tr>
+            <tr><td><code>DELETE /v1/tickets/{id}</code></td><td><span class="nw">204</span> · <span class="nw">409</span> 이미 할당 중 · <span class="nw">404</span></td></tr>
+            <tr><td><code>GET /healthz</code></td><td>헬스 체크 (쿠버네티스 프로브)</td></tr>
+            <tr><td><code>GET /metrics</code></td><td>Prometheus 지표</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h3 style="margin-top:6px">Matched 응답 (Quilkin 모드)</h3>
+        <div class="code"><button class="cp" type="button">복사</button><pre><code>{
+  "ticketId": "420f35c311274aeeb05315cba1e4b824",
+  "playerId": "alice",
+  "gameMode": "elimination",
+  "status": "Matched",
+  "assignment": {
+    "matchId": "7a2719fa3a584ed2965c7a06f6ebdcb3",
+    "host": "proxy.local",
+    "port": 7777,
+    "routingToken": "OY82HwPGbs1U4y+6i9+N2w=="
+  }
+}</code></pre></div>
+        <p class="foot" style="margin-top:8px">로컬 실행에서 실제로 받은 응답이다. 클라이언트는 이 토큰을 모든 UDP 패킷 끝에 붙인다.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="tests">
+  <div class="wrap">
+    <h2>테스트 32개는 시간을 주입해서 기다리지 않는다</h2>
+    <p>엔진은 <code>TimeProvider</code>로 현재 시각을 받는다. 테스트는 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다.</p>
+    <table class="stack">
+      <thead><tr><th>테스트 클래스</th><th>확인하는 것</th></tr></thead>
+      <tbody>
+        <tr><td><code>MatchmakingEngineTests</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 용량 부족 시 순서 보존과 백오프, 재시도 한도, 만료, 정리, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
+        <tr><td><code>TicketServiceTests</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 매칭 후 취소 불가, 취소와 할당의 경합</td></tr>
+        <tr><td><code>AgonesAllocatorTests</code></td><td>Allocated·UnAllocated·Contention 응답 해석, 포트 선택, 요청 본문 스키마</td></tr>
+        <tr><td><code>ApiTests</code></td><td>실제 HTTP 파이프라인으로 생성부터 매칭까지, 409·400 응답, 취소, 헬스 체크와 지표</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="limits">
+  <div class="wrap">
+    <h2>알고 있는 한계</h2>
+    <div class="cols">
+      <ul>
+        <li><b>단일 인스턴스.</b> 티켓과 큐가 메모리에 있어 replicas는 1개여야 하고, 재시작하면 대기 중인 티켓이 사라진다. 확장하려면 Redis로 옮기고 매칭 루프는 리더 선출로 한 곳에서만 돌린다.</li>
+        <li><b>인증 없음.</b> 요청의 <code>playerId</code>를 그대로 믿는다. 누구나 남의 티켓 ID로 조회하거나 취소할 수 있다.</li>
+      </ul>
+      <ul>
+        <li><b>폴링 방식.</b> 클라이언트가 결과를 주기적으로 묻는다. SSE나 WebSocket으로 바꾸면 지연과 요청 수가 준다.</li>
+        <li><b>단순 규칙.</b> 먼저 온 순서만 본다. 실력, 지역, 파티 단위 매칭은 없다.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+  const actors = [
+    {k:'C', n:'클라이언트', x:60},
+    {k:'E', n:'Endpoints', x:200},
+    {k:'T', n:'TicketService', x:350},
+    {k:'Q', n:'큐 · 저장소', x:500},
+    {k:'G', n:'Engine', x:650},
+    {k:'R', n:'Router', x:800},
+    {k:'A', n:'Allocator', x:950},
+    {k:'K', n:'Agones', x:1110}
+  ];
+  const steps = [
+    {ph:'클라이언트 요청'},
+    {f:'C', t:'E', l:'POST /v1/tickets'},
+    {f:'E', t:'T', l:'Create(playerId, mode)'},
+    {f:'T', t:'Q', l:'TryAdd · Enqueue'},
+    {f:'E', t:'C', l:'201 Queued', r:1},
+    {ph:'매칭 루프 · 500ms 틱'},
+    {f:'G', t:'Q', l:'TryTakeMatch(now)', c:1},
+    {f:'Q', t:'G', l:'티켓 N장', r:1, c:1},
+    {f:'G', self:1, l:'TryBeginAllocation()', c:1},
+    {f:'G', t:'R', l:'Prepare(players)', c:1},
+    {f:'R', t:'G', l:'토큰 · 어노테이션', r:1, c:1},
+    {f:'G', t:'A', l:'AllocateAsync(request)', c:1},
+    {f:'A', t:'K', l:'GameServerAllocation', c:1},
+    {f:'K', t:'A', l:'Allocated · 주소 · 포트', r:1, c:1},
+    {f:'A', t:'G', l:'AllocationResult', r:1, c:1},
+    {f:'G', t:'R', l:'CreateAssignment()', c:1},
+    {f:'G', t:'Q', l:'TryAssign · Release', c:1},
+    {ph:'결과 조회'},
+    {f:'C', t:'E', l:'GET /v1/tickets/{id}'},
+    {f:'E', t:'C', l:'200 Matched · host · port · token', r:1}
+  ];
+  const ax = Object.fromEntries(actors.map(a => [a.k, a.x]));
+  const top = 56, gap = 32, W = 1180;
+  const H = top + 24 + steps.length * gap + 16;
+  let y = top + 24, body = '';
+  for (const s of steps) {
+    if (s.ph) {
+      body += `<rect class="ph" x="10" y="${y - 18}" width="${W - 20}" height="24" rx="4"/><text class="zl" x="20" y="${y - 2}">${s.ph}</text>`;
+    } else if (s.self) {
+      const x = ax[s.f];
+      body += `<path class="arc" d="M${x},${y - 8} h36 v16 h-34" marker-end="url(#mc)"/><text class="lbc" x="${x + 44}" y="${y + 4}">${s.l}</text>`;
+    } else {
+      const x1 = ax[s.f], x2 = ax[s.t], dir = x2 > x1 ? 1 : -1;
+      const cls = s.c ? 'arc' : 'ar', mk = s.c ? 'mc' : 'm', lc = s.c ? 'lbc' : 'lb';
+      const dash = s.r ? ' stroke-dasharray="5 4"' : '';
+      body += `<line class="${cls}" x1="${x1}" y1="${y}" x2="${x2 - dir * 3}" y2="${y}"${dash} marker-end="url(#${mk})"/><text class="${lc}" x="${(x1 + x2) / 2}" y="${y - 6}" text-anchor="middle">${s.l}</text>`;
+    }
+    y += gap;
+  }
+  let head = '';
+  for (const a of actors) {
+    head += `<line class="life" x1="${a.x}" y1="${top}" x2="${a.x}" y2="${H - 8}"/><rect class="bx" x="${a.x - 56}" y="12" width="112" height="34" rx="5"/><text class="ti" x="${a.x}" y="34" text-anchor="middle" style="font-size:13px">${a.n}</text>`;
+  }
+  const svg = document.getElementById('seq');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = head + body;
+
+  for (const b of document.querySelectorAll('.code .cp')) {
+    b.addEventListener('click', async () => {
+      const text = b.parentElement.querySelector('pre').innerText;
+      try { await navigator.clipboard.writeText(text); b.textContent = '복사됨'; }
+      catch (e) { b.textContent = '복사 안 됨'; }
+      setTimeout(() => { b.textContent = '복사'; }, 1500);
+    });
+  }
+}
+</script>
+</body>
+</html>

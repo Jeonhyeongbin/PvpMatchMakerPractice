@@ -1,25 +1,32 @@
 # Lyra on Agones
 
-UE5 Lyra 데디서버를 **Agones**로 운영하고, **Quilkin** 프록시로 라우팅하며, **.NET** 매치메이커로 매칭하는 멀티플레이 게임 서버 인프라 포트폴리오.
+UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴리오.
+클라이언트는 **Go API 게이트웨이**(HTTP/JSON)로 매칭을 요청하고, 백엔드 서비스는 **gRPC**로 통신하며, 데디서버 트래픽은 **Quilkin** 프록시를 거친다.
 
-- 매치메이커가 플레이어를 모아 Agones에 게임 서버를 할당받는다.
+- 매치메이커가 플레이어를 모아 Agones에 게임 서버를 할당받는다. 여러 인스턴스가 떠 있어도 매칭은 리더 하나가 맡고, 같은 매치를 두 번 할당하지 않는다.
 - 클라이언트는 게임 서버의 실제 IP를 모른 채 Quilkin 프록시에 접속하고, 패킷 끝의 토큰으로 자기 서버에 연결된다.
-- Fleet이 수요에 따라 서버를 늘리고 줄인다.
+- Fleet이 대기열 길이에 따라 서버를 늘리고 줄이며, 리전 하나에 문제가 생기면 다른 리전으로 매칭한다.
+- 요청 하나가 게이트웨이부터 Agones 할당까지 트레이스 하나로 이어지고, 지표·로그·트레이스를 Grafana에서 본다.
 
-자세한 구조와 흐름은 [docs/architecture.md](docs/architecture.md)를 참고.
+자세한 구조는 [docs/architecture.md](docs/architecture.md), 마일스톤별 계획은 [docs/roadmap.md](docs/roadmap.md)를 참고.
 
 ## 기술 스택
 
-| 영역 | 기술 |
-|---|---|
-| 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game, C++ |
-| 매치메이커 | .NET 10, ASP.NET Core Minimal API, KubernetesClient, prometheus-net, xUnit |
-| 오케스트레이션 | Kubernetes (minikube, GKE), Agones |
-| 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) |
-| 관측 | Prometheus, Grafana |
-| 인프라 | Docker, Terraform (예정) |
+| 영역 | 기술 | 상태 |
+|---|---|---|
+| 언어 | C# (.NET 10), Go, C++ (UE) | C#, C++ 사용 중 |
+| 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game | 진행 중 |
+| API | gRPC / Protobuf, `buf`, `grpc-gateway` (HTTP/JSON), OpenAPI | M2 |
+| 백엔드 서비스 | 매치메이커, 세션 서비스, 관리자 API (ASP.NET Core) | 매치메이커 v0 완료 |
+| 데이터 | Redis (매칭 상태), PostgreSQL (세션·전적) | M3, M4 |
+| 오케스트레이션 | Kubernetes (minikube, GKE), Agones (Fleet, 웹훅 오토스케일러, 멀티 클러스터 할당) | M5, M9 |
+| 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
+| 관측 | OpenTelemetry, Prometheus, Grafana, Loki, Tempo, Alertmanager | M7 |
+| 운영 | GitHub Actions, Helm, Terraform, 관리자 웹 (Blazor) | M8 |
 
 ## 저장소 구성
+
+현재:
 
 ```
 .
@@ -27,22 +34,35 @@ UE5 Lyra 데디서버를 **Agones**로 운영하고, **Quilkin** 프록시로 �
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
 ├─ deploy/          Kubernetes 매니페스트, Quilkin 설정, Terraform
-└─ docs/            아키텍처 문서
+└─ docs/            아키텍처, 로드맵
+```
+
+M2 이후 (예정):
+
+```
+.
+├─ proto/           Protobuf 계약 (matchmaking.v1, session.v1, admin.v1), buf 설정
+├─ services/        C# 서비스 (matchmaker, session, admin)
+├─ gateway/         Go API 게이트웨이 (grpc-gateway, OpenAPI)
+├─ tools/           Go 웹훅 오토스케일러, 부하 생성기
+├─ unreal/  docker/  deploy/  docs/
 ```
 
 ## 진행 상황
 
-| 단계 | 내용 | 상태 |
+| 마일스톤 | 내용 | 상태 |
 |---|---|---|
-| 0 | .NET 매치메이커 (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅) | ✅ 완료 (테스트 32개) |
-| A | Lyra 클라이언트가 데디서버에 접속 (에디터 바이너리, `open`) | ⬜ |
-| A+ | 매치메이커(Fake 모드)가 준 주소로 수동 접속 | ⬜ |
-| B | 클라이언트 플러그인: 매치메이커 호출과 자동 접속 | ⬜ 뼈대만 |
-| C | 서버 플러그인: Agones 생명주기 (로컬 SDK 서버로 확인) | ⬜ 뼈대만 |
-| D | minikube: Linux 서버 이미지, Fleet, 매치메이커 Agones 모드 | ⬜ |
-| E | Quilkin 프록시와 클라이언트 토큰 패킷 핸들러 | ⬜ |
-| F | FleetAutoscaler, Grafana 대시보드, 할당 부하 테스트 | ⬜ |
-| G | GKE 배포 (Terraform, Spot 노드 풀) | ⬜ |
+| M0 | 매치메이커 v0 (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅) | ✅ 완료 (테스트 32개) |
+| M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | 🔄 엔진 빌드 중 |
+| M2 | Protobuf 계약, gRPC 서비스 전환, Go API 게이트웨이와 OpenAPI, 개발용 인증 | ⬜ |
+| M3 | Redis 상태 저장, 리더 선출, 멱등 키, 재시도와 회로 차단기, 장애 테스트 | ⬜ |
+| M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
+| M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | ⬜ |
+| M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
+| M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |
+| M8 | CI/CD, 관리자 API와 웹, Terraform | ⬜ |
+| M9 | 멀티 리전 (클러스터 두 개, 리전 인지 매칭, 리전 장애 격리) | ⬜ |
+| M10 | 부하·장애 테스트, 시연 영상, UE 없는 데모 | ⬜ |
 
 ## 빠른 시작 (매치메이커)
 
