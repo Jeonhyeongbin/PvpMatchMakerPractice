@@ -1,7 +1,7 @@
 # Lyra on Agones
 
 UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴리오.
-클라이언트는 **Go API 게이트웨이**(HTTP/JSON)로 매칭을 요청하고, 백엔드 서비스는 **gRPC**로 통신하며, 데디서버 트래픽은 **Quilkin** 프록시를 거친다.
+백엔드는 모두 **Go**로 작성한다. 클라이언트는 API 게이트웨이(HTTP/JSON)로 매칭을 요청하고, 서비스끼리는 **gRPC**로 통신하며, 데디서버 트래픽은 **Quilkin** 프록시를 거친다.
 
 - 매치메이커가 플레이어를 모아 Agones에 게임 서버를 할당받는다. 여러 인스턴스가 떠 있어도 매칭은 리더 하나가 맡고, 같은 매치를 두 번 할당하지 않는다.
 - 클라이언트는 게임 서버의 실제 IP를 모른 채 Quilkin 프록시에 접속하고, 패킷 끝의 토큰으로 자기 서버에 연결된다.
@@ -14,15 +14,15 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 
 | 영역 | 기술 | 상태 |
 |---|---|---|
-| 언어 | C# (.NET 10), Go, C++ (UE) | C#, C++ 사용 중 |
+| 언어 | Go (백엔드 전체), C++ (UE) | 매치메이커 v0는 C#, M2에서 Go로 이전 |
 | 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game | 진행 중 |
-| API | gRPC / Protobuf, `buf`, `grpc-gateway` (HTTP/JSON), OpenAPI | M2 |
-| 백엔드 서비스 | 매치메이커, 세션 서비스, 관리자 API (ASP.NET Core) | 매치메이커 v0 완료 |
-| 데이터 | Redis (매칭 상태), PostgreSQL (세션·전적) | M3, M4 |
-| 오케스트레이션 | Kubernetes (minikube, GKE), Agones (Fleet, 웹훅 오토스케일러, 멀티 클러스터 할당) | M5, M9 |
+| API | gRPC / Protobuf (`grpc-go`), `buf`, `grpc-gateway` (HTTP/JSON), OpenAPI | M2 |
+| 백엔드 서비스 | 매치메이커, 세션 서비스, 관리자 API (Go) | 매치메이커 v0 (C#) 완료 |
+| 데이터 | Redis (`go-redis`, 매칭 상태), PostgreSQL (`pgx`, 세션·전적) | M3, M4 |
+| 오케스트레이션 | Kubernetes (minikube, GKE, `client-go`), Agones (Fleet, 웹훅 오토스케일러, 멀티 클러스터 할당) | M5, M9 |
 | 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
 | 관측 | OpenTelemetry, Prometheus, Grafana, Loki, Tempo, Alertmanager | M7 |
-| 운영 | GitHub Actions, Helm, Terraform, 관리자 웹 (Blazor) | M8 |
+| 운영 | GitHub Actions, Helm, Terraform, 관리자 웹 (Go 템플릿 + htmx) | M8 |
 
 ## 저장소 구성
 
@@ -30,7 +30,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 
 ```
 .
-├─ matchmaker/      .NET 매치메이커 (API, 매칭 엔진, Agones 할당, 테스트)
+├─ matchmaker/      매치메이커 v0 (C#, M2에서 Go로 이전)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
 ├─ deploy/          Kubernetes 매니페스트, Quilkin 설정, Terraform
@@ -41,10 +41,11 @@ M2 이후 (예정):
 
 ```
 .
+├─ go.mod           Go 모듈 하나로 서비스·게이트웨이·도구를 관리
 ├─ proto/           Protobuf 계약 (matchmaking.v1, session.v1, admin.v1), buf 설정
-├─ services/        C# 서비스 (matchmaker, session, admin)
-├─ gateway/         Go API 게이트웨이 (grpc-gateway, OpenAPI)
-├─ tools/           Go 웹훅 오토스케일러, 부하 생성기
+├─ services/        Go 서비스 (matchmaker, session, admin)
+├─ gateway/         API 게이트웨이 (grpc-gateway, OpenAPI)
+├─ tools/           웹훅 오토스케일러, 부하 생성기
 ├─ unreal/  docker/  deploy/  docs/
 ```
 
@@ -52,9 +53,9 @@ M2 이후 (예정):
 
 | 마일스톤 | 내용 | 상태 |
 |---|---|---|
-| M0 | 매치메이커 v0 (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅) | ✅ 완료 (테스트 32개) |
+| M0 | 매치메이커 v0, C# (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅) | ✅ 완료 (테스트 32개) |
 | M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | 🔄 엔진 빌드 중 |
-| M2 | Protobuf 계약, gRPC 서비스 전환, Go API 게이트웨이와 OpenAPI, 개발용 인증 | ⬜ |
+| M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | ⬜ |
 | M3 | Redis 상태 저장, 리더 선출, 멱등 키, 재시도와 회로 차단기, 장애 테스트 | ⬜ |
 | M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
 | M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | ⬜ |
@@ -64,7 +65,7 @@ M2 이후 (예정):
 | M9 | 멀티 리전 (클러스터 두 개, 리전 인지 매칭, 리전 장애 격리) | ⬜ |
 | M10 | 부하·장애 테스트, 시연 영상, UE 없는 데모 | ⬜ |
 
-## 빠른 시작 (매치메이커)
+## 빠른 시작 (매치메이커 v0, C#)
 
 ```powershell
 dotnet test matchmaker
