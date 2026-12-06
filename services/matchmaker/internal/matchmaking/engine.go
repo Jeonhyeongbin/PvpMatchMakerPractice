@@ -59,7 +59,8 @@ var SystemClock Clock = systemClock{}
 //  1. 오래된 티켓 만료, 보관 기간이 지난 티켓 정리
 //  2. 모드별로 매치를 만들 수 있으면 GameServer를 할당하고 결과를 티켓에 기록
 type Engine struct {
-	queues    *Queues
+	modes     *GameModes
+	pool      Pool
 	store     *Store
 	allocator allocation.Allocator
 	router    routing.Router
@@ -72,10 +73,10 @@ type Engine struct {
 	retryAfter map[string]time.Time
 }
 
-func NewEngine(queues *Queues, store *Store, allocator allocation.Allocator, router routing.Router,
+func NewEngine(modes *GameModes, pool Pool, store *Store, allocator allocation.Allocator, router routing.Router,
 	opts Options, clock Clock, m *metrics.Metrics, log *slog.Logger) *Engine {
 	return &Engine{
-		queues: queues, store: store, allocator: allocator, router: router,
+		modes: modes, pool: pool, store: store, allocator: allocator, router: router,
 		opts: opts, clock: clock, metrics: m, log: log,
 		retryAfter: make(map[string]time.Time),
 	}
@@ -113,36 +114,34 @@ func (e *Engine) RunOnce(ctx context.Context) error {
 	e.store.PurgeCompletedBefore(now.Add(-e.opts.TicketRetention))
 
 	var wg sync.WaitGroup
-	for _, q := range e.queues.All() {
-		wg.Go(func() { e.processQueue(ctx, q) })
+	for _, m := range e.modes.All() {
+		wg.Go(func() { e.processMode(ctx, m) })
 	}
 	wg.Wait()
 
-	for _, q := range e.queues.All() {
-		e.metrics.SetQueueSize(q.GameMode, q.Len())
+	for _, m := range e.modes.All() {
+		e.metrics.SetQueueSize(m.Name, e.pool.Len(m.Name))
 	}
 	return ctx.Err()
 }
 
 func (e *Engine) expireQueuedTickets(now time.Time) {
 	cutoff := now.Add(-e.opts.QueueTimeout)
-	for _, q := range e.queues.All() {
-		for _, t := range q.RemoveCreatedBefore(cutoff) {
-			if t.TryExpire(now) {
-				e.complete(t, StatusExpired)
-			}
+	for _, t := range e.pool.RemoveCreatedBefore(cutoff) {
+		if t.TryExpire(now) {
+			e.complete(t, StatusExpired)
 		}
 	}
 }
 
-func (e *Engine) processQueue(ctx context.Context, q *Queue) {
-	if e.backingOff(q.GameMode) {
+func (e *Engine) processMode(ctx context.Context, mode *GameMode) {
+	if e.backingOff(mode.Name) {
 		return
 	}
 
 	// 한 틱에 가능한 만큼 매치를 만든다. 할당이 실패하면 이 모드는 다음 틱으로 미룬다.
 	for ctx.Err() == nil {
-		candidates := q.TakeMatch(e.clock.Now())
+		candidates := e.pool.TakeMatch(mode, e.clock.Now())
 		if len(candidates) == 0 {
 			return
 		}
@@ -154,19 +153,19 @@ func (e *Engine) processQueue(ctx context.Context, q *Queue) {
 				players = append(players, t)
 			}
 		}
-		if len(players) < q.Options.MinPlayers {
-			returnToQueue(q, players)
+		if len(players) < mode.MinPlayers {
+			e.returnToQueue(players)
 			return
 		}
 
-		if !e.allocateMatch(ctx, q, players) {
+		if !e.allocateMatch(ctx, mode, players) {
 			return
 		}
 	}
 }
 
 // allocateMatch는 매치 하나를 할당하고, 성공하면 true를 돌려준다.
-func (e *Engine) allocateMatch(ctx context.Context, q *Queue, players []*Ticket) bool {
+func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*Ticket) bool {
 	matchID := newID()
 	ticketIDs := make([]string, len(players))
 	playerIDs := make([]string, len(players))
@@ -185,9 +184,9 @@ func (e *Engine) allocateMatch(ctx context.Context, q *Queue, players []*Ticket)
 
 	req := allocation.Request{
 		MatchID:     matchID,
-		GameMode:    q.GameMode,
-		Selector:    q.Options.FleetSelector,
-		Labels:      map[string]string{MatchIDKey: matchID, GameModeKey: q.GameMode},
+		GameMode:    mode.Name,
+		Selector:    mode.FleetSelector,
+		Labels:      map[string]string{MatchIDKey: matchID, GameModeKey: mode.Name},
 		Annotations: annotations,
 	}
 
@@ -197,37 +196,37 @@ func (e *Engine) allocateMatch(ctx context.Context, q *Queue, players []*Ticket)
 
 	if err != nil && ctx.Err() != nil {
 		// 종료 중에 끊긴 호출은 할당 실패로 세지 않는다.
-		returnToQueue(q, players)
+		e.returnToQueue(players)
 		return false
 	}
 
 	now := e.clock.Now()
 	switch {
 	case err == nil:
-		e.metrics.AllocationFinished(q.GameMode, resultAllocated, elapsed)
+		e.metrics.AllocationFinished(mode.Name, resultAllocated, elapsed)
 		for _, p := range players {
 			ep := e.router.Endpoint(gs, p.ID, route)
 			a := Assignment{MatchID: matchID, Host: ep.Host, Port: ep.Port, RoutingToken: ep.Token, GameServerName: gs.Name}
 			if p.TryAssign(a, now) {
-				e.metrics.Matched(q.GameMode, now.Sub(p.CreatedAt))
+				e.metrics.Matched(mode.Name, now.Sub(p.CreatedAt))
 				e.complete(p, StatusMatched)
 			}
 		}
-		e.clearBackoff(q.GameMode)
+		e.clearBackoff(mode.Name)
 		e.log.Info("match allocated",
-			"match_id", matchID, "game_mode", q.GameMode, "players", len(players), "game_server", gs.Name)
+			"match_id", matchID, "game_mode", mode.Name, "players", len(players), "game_server", gs.Name)
 		return true
 
 	case errors.Is(err, allocation.ErrNoCapacity):
-		e.metrics.AllocationFinished(q.GameMode, resultNoCapacity, elapsed)
-		e.log.Warn("no ready game server; players returned to queue", "game_mode", q.GameMode, "players", len(players))
-		returnToQueue(q, players)
-		e.backOff(q.GameMode, now)
+		e.metrics.AllocationFinished(mode.Name, resultNoCapacity, elapsed)
+		e.log.Warn("no ready game server; players returned to queue", "game_mode", mode.Name, "players", len(players))
+		e.returnToQueue(players)
+		e.backOff(mode.Name, now)
 		return false
 
 	default:
-		e.metrics.AllocationFinished(q.GameMode, resultError, elapsed)
-		e.log.Warn("allocation failed", "game_mode", q.GameMode, "err", err)
+		e.metrics.AllocationFinished(mode.Name, resultError, elapsed)
+		e.log.Warn("allocation failed", "game_mode", mode.Name, "err", err)
 		retry := make([]*Ticket, 0, len(players))
 		for _, p := range players {
 			if p.AllocationAttempts() >= e.opts.MaxAllocationAttempts && p.TryFail(err.Error(), now) {
@@ -236,20 +235,21 @@ func (e *Engine) allocateMatch(ctx context.Context, q *Queue, players []*Ticket)
 				retry = append(retry, p)
 			}
 		}
-		returnToQueue(q, retry)
-		e.backOff(q.GameMode, now)
+		e.returnToQueue(retry)
+		e.backOff(mode.Name, now)
 		return false
 	}
 }
 
-func returnToQueue(q *Queue, players []*Ticket) {
+// returnToQueue는 할당 중인 티켓을 QUEUED로 되돌리고 대기열 맨 앞에 다시 넣는다.
+func (e *Engine) returnToQueue(players []*Ticket) {
 	returned := make([]*Ticket, 0, len(players))
 	for _, p := range players {
 		if p.TryReturnToQueue() {
 			returned = append(returned, p)
 		}
 	}
-	q.ReturnToFront(returned)
+	e.pool.Return(returned)
 }
 
 func (e *Engine) backingOff(gameMode string) bool {

@@ -78,7 +78,8 @@ type harness struct {
 	clock     *fakeClock
 	allocator *scriptedAllocator
 	store     *Store
-	queues    *Queues
+	modes     *GameModes
+	pool      *MemoryPool
 	svc       *Service
 	engine    *Engine
 }
@@ -125,11 +126,12 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		clock:     &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 		allocator: &scriptedAllocator{},
 		store:     NewStore(),
-		queues:    NewQueues(opts.GameModes),
+		modes:     NewGameModes(opts.GameModes),
+		pool:      NewMemoryPool(),
 	}
 	m := metrics.New(prometheus.NewRegistry())
-	h.svc = NewService(h.store, h.queues, h.clock, m)
-	h.engine = NewEngine(h.queues, h.store, h.allocator, o.router, opts, h.clock, m, slog.New(slog.DiscardHandler))
+	h.svc = NewService(h.store, h.modes, h.pool, h.clock, m)
+	h.engine = NewEngine(h.modes, h.pool, h.store, h.allocator, o.router, opts, h.clock, m, slog.New(slog.DiscardHandler))
 	return h
 }
 
@@ -147,11 +149,6 @@ func (h *harness) tick() {
 	if err := h.engine.RunOnce(context.Background()); err != nil {
 		h.t.Fatalf("RunOnce: %v", err)
 	}
-}
-
-func (h *harness) queue() *Queue {
-	q, _ := h.queues.Get(testMode)
-	return q
 }
 
 func assertStatus(t *testing.T, want Status, tickets ...*Ticket) {

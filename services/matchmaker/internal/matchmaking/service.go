@@ -28,29 +28,30 @@ type GameModeInfo struct {
 // Service는 티켓 생성·조회·취소를 맡는다. 매칭 자체는 Engine이 한다.
 type Service struct {
 	store   *Store
-	queues  *Queues
+	modes   *GameModes
+	pool    Pool
 	clock   Clock
 	metrics *metrics.Metrics
 }
 
-func NewService(store *Store, queues *Queues, clock Clock, m *metrics.Metrics) *Service {
-	return &Service{store: store, queues: queues, clock: clock, metrics: m}
+func NewService(store *Store, modes *GameModes, pool Pool, clock Clock, m *metrics.Metrics) *Service {
+	return &Service{store: store, modes: modes, pool: pool, clock: clock, metrics: m}
 }
 
-// Create는 티켓을 만들어 큐에 넣는다. 게임 모드 이름은 설정에 적힌 이름으로 정규화한다.
+// Create는 티켓을 만들어 대기열에 넣는다. 게임 모드 이름은 설정에 적힌 이름으로 정규화한다.
 func (s *Service) Create(playerID, gameMode string) (*Ticket, error) {
-	q, ok := s.queues.Get(gameMode)
+	mode, ok := s.modes.Get(gameMode)
 	if !ok {
 		return nil, ErrUnknownGameMode
 	}
 
-	t := NewTicket(newID(), playerID, q.GameMode, s.clock.Now())
+	t := NewTicket(newID(), playerID, mode.Name, s.clock.Now())
 	if existing, ok := s.store.TryAdd(t); !ok {
 		return nil, &AlreadyQueuedError{Existing: existing}
 	}
 
-	q.Enqueue(t)
-	s.metrics.TicketCreated(q.GameMode)
+	s.pool.Add(t)
+	s.metrics.TicketCreated(mode.Name)
 	return t, nil
 }
 
@@ -70,9 +71,7 @@ func (s *Service) Cancel(ticketID string) error {
 	if !t.TryCancel(s.clock.Now()) {
 		return ErrNotCancellable
 	}
-	if q, ok := s.queues.Get(t.GameMode); ok {
-		q.Remove(t.ID)
-	}
+	s.pool.Remove(t)
 	s.store.Release(t)
 	s.metrics.TicketCompleted(t.GameMode, StatusCancelled.String())
 	return nil
@@ -80,9 +79,9 @@ func (s *Service) Cancel(ticketID string) error {
 
 // GameModes는 설정된 게임 모드를 이름순으로 돌려준다.
 func (s *Service) GameModes() []GameModeInfo {
-	out := make([]GameModeInfo, 0, len(s.queues.All()))
-	for _, q := range s.queues.All() {
-		out = append(out, GameModeInfo{Name: q.GameMode, GameModeOptions: q.Options})
+	out := make([]GameModeInfo, 0, len(s.modes.All()))
+	for _, m := range s.modes.All() {
+		out = append(out, GameModeInfo{Name: m.Name, GameModeOptions: m.GameModeOptions})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

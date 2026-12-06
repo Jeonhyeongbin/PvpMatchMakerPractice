@@ -49,9 +49,10 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	log := slog.New(slog.DiscardHandler)
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	store, queues := matchmaking.NewStore(), matchmaking.NewQueues(modes)
-	svc := matchmaking.NewService(store, queues, matchmaking.SystemClock, m)
-	engine := matchmaking.NewEngine(queues, store, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
+	store, pool := matchmaking.NewStore(), matchmaking.NewMemoryPool()
+	gameModes := matchmaking.NewGameModes(modes)
+	svc := matchmaking.NewService(store, gameModes, pool, matchmaking.SystemClock, m)
+	engine := matchmaking.NewEngine(gameModes, pool, store, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
 		routing.Direct{}, opts, matchmaking.SystemClock, m, log)
 
 	srv, _ := NewGRPCServer(svc, log)

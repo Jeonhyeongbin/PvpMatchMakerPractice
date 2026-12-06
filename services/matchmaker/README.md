@@ -47,7 +47,7 @@ go test ./...
 ```
 services/matchmaker/
 ├─ cmd/matchmaker/        진입점: 설정, 의존성 연결, gRPC·HTTP 서버, 정상 종료
-├─ internal/matchmaking/  티켓 상태 전이, 저장소, 모드별 큐, 매칭 엔진, 티켓 서비스
+├─ internal/matchmaking/  티켓 상태 전이, 저장소, 게임 모드 설정, 대기열(Pool 인터페이스와 메모리 구현), 매칭 엔진, 티켓 서비스
 ├─ internal/allocation/   할당기 인터페이스, Fake, Agones(동적 클라이언트)
 ├─ internal/routing/      Direct, Quilkin 토큰 라우팅
 ├─ internal/server/       gRPC 핸들러(검증, 오류 → gRPC 상태), 헬스·지표 HTTP

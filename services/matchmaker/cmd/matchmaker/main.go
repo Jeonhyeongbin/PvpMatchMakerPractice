@@ -65,9 +65,10 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 
 	opts := cfg.MatchmakingOptions()
 	store := matchmaking.NewStore()
-	queues := matchmaking.NewQueues(opts.GameModes)
-	svc := matchmaking.NewService(store, queues, matchmaking.SystemClock, m)
-	engine := matchmaking.NewEngine(queues, store, allocator, router, opts, matchmaking.SystemClock, m, log)
+	modes := matchmaking.NewGameModes(opts.GameModes)
+	pool := matchmaking.NewMemoryPool()
+	svc := matchmaking.NewService(store, modes, pool, matchmaking.SystemClock, m)
+	engine := matchmaking.NewEngine(modes, pool, store, allocator, router, opts, matchmaking.SystemClock, m, log)
 
 	grpcServer, health := server.NewGRPCServer(svc, log)
 	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
