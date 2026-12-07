@@ -5,6 +5,8 @@ httpAddr: ":8081"
 matchmaking:
   tickInterval: 500ms
   queueTimeout: 120s
+  # 클라이언트가 이 시간 동안 GetTicket을 부르지 않으면 떠난 것으로 보고 티켓을 만료한다. 0s면 끈다.
+  idleTimeout: 30s
   ticketRetention: 300s
   maxAllocationAttempts: 3
   noCapacityBackoff: 2s

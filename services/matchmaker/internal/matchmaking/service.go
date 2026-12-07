@@ -55,11 +55,14 @@ func (s *Service) Create(playerID, gameMode string) (*Ticket, error) {
 	return t, nil
 }
 
+// Get은 티켓을 찾아 돌려준다. 클라이언트는 매칭 결과를 이 조회로 폴링하므로,
+// 조회 자체를 "아직 기다리고 있다"는 하트비트로 기록한다.
 func (s *Service) Get(ticketID string) (*Ticket, error) {
 	t, ok := s.store.Get(ticketID)
 	if !ok {
 		return nil, ErrTicketNotFound
 	}
+	t.Touch(s.clock.Now())
 	return t, nil
 }
 

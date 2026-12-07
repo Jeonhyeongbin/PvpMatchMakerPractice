@@ -36,6 +36,8 @@ type Options struct {
 	TickInterval time.Duration
 	// 큐에서 이 시간 이상 매칭되지 않은 티켓은 Expired.
 	QueueTimeout time.Duration
+	// 클라이언트가 이 시간 동안 티켓을 조회하지 않으면 떠난 것으로 보고 Expired. 0이면 끈다.
+	IdleTimeout time.Duration
 	// 끝난 티켓을 조회용으로 보관하는 시간.
 	TicketRetention time.Duration
 	// 할당 오류가 이 횟수만큼 반복되면 티켓을 Failed로 처리.
@@ -61,6 +63,7 @@ var SystemClock Clock = systemClock{}
 type Engine struct {
 	modes     *GameModes
 	pool      Pool
+	match     MatchFunc
 	store     *Store
 	allocator allocation.Allocator
 	router    routing.Router
@@ -76,7 +79,7 @@ type Engine struct {
 func NewEngine(modes *GameModes, pool Pool, store *Store, allocator allocation.Allocator, router routing.Router,
 	opts Options, clock Clock, m *metrics.Metrics, log *slog.Logger) *Engine {
 	return &Engine{
-		modes: modes, pool: pool, store: store, allocator: allocator, router: router,
+		modes: modes, pool: pool, match: FIFOMatch, store: store, allocator: allocator, router: router,
 		opts: opts, clock: clock, metrics: m, log: log,
 		retryAfter: make(map[string]time.Time),
 	}
@@ -120,18 +123,62 @@ func (e *Engine) RunOnce(ctx context.Context) error {
 	wg.Wait()
 
 	for _, m := range e.modes.All() {
-		e.metrics.SetQueueSize(m.Name, e.pool.Len(m.Name))
+		e.metrics.SetQueueSize(m.Name, len(e.pool.List(m.Name)))
 	}
 	return ctx.Err()
 }
 
+// expireQueuedTickets는 대기 티켓을 두 가지 규칙으로 정리한다. 두 함수 모두 모양이 같다.
+//  1. 명단 받기(Pool.List)  2. 조건에 맞는 티켓을 Expired로 바꾸며 고르기  3. 빼기(dropExpired)
+//
+// 상태를 먼저 Expired로 바꾸므로, 빼기 전에 매칭 루프가 집어 가도 할당을 시작하지 못한다.
 func (e *Engine) expireQueuedTickets(now time.Time) {
+	e.expireOldTickets(now)
+	e.expireIdleTickets(now)
+}
+
+// expireOldTickets는 만든 지 QueueTimeout이 지나도록 매칭되지 않은 티켓을 정리한다.
+func (e *Engine) expireOldTickets(now time.Time) {
 	cutoff := now.Add(-e.opts.QueueTimeout)
-	for _, t := range e.pool.RemoveCreatedBefore(cutoff) {
-		if t.TryExpire(now) {
-			e.complete(t, StatusExpired)
+	for _, mode := range e.modes.All() {
+		var old []*Ticket
+		for _, t := range e.pool.List(mode.Name) {
+			if t.CreatedAt.Before(cutoff) && t.TryExpire(now) {
+				old = append(old, t)
+			}
 		}
+		e.dropExpired(mode.Name, old, "waited longer than queue timeout")
 	}
+}
+
+// expireIdleTickets는 하트비트(GetTicket 폴링)가 IdleTimeout 동안 끊긴 티켓을 정리한다.
+// 클라이언트가 죽거나 로그아웃한 플레이어가 매치에 들어가 빈자리가 되는 것을 막는다.
+func (e *Engine) expireIdleTickets(now time.Time) {
+	if e.opts.IdleTimeout <= 0 {
+		return
+	}
+	idleSince := now.Add(-e.opts.IdleTimeout)
+	for _, mode := range e.modes.All() {
+		var idle []*Ticket
+		for _, t := range e.pool.List(mode.Name) {
+			if t.TryExpireIfIdle(idleSince, now) {
+				idle = append(idle, t)
+			}
+		}
+		e.dropExpired(mode.Name, idle, "client stopped polling")
+	}
+}
+
+// dropExpired는 이미 Expired로 바꾼 티켓을 대기열과 저장소에서 정리한다.
+func (e *Engine) dropExpired(gameMode string, expired []*Ticket, reason string) {
+	if len(expired) == 0 {
+		return
+	}
+	e.pool.Remove(expired...)
+	for _, t := range expired {
+		e.complete(t, StatusExpired)
+	}
+	e.log.Info("tickets expired", "game_mode", gameMode, "tickets", len(expired), "reason", reason)
 }
 
 func (e *Engine) processMode(ctx context.Context, mode *GameMode) {
@@ -139,14 +186,17 @@ func (e *Engine) processMode(ctx context.Context, mode *GameMode) {
 		return
 	}
 
-	// 한 틱에 가능한 만큼 매치를 만든다. 할당이 실패하면 이 모드는 다음 틱으로 미룬다.
-	for ctx.Err() == nil {
-		candidates := e.pool.TakeMatch(mode, e.clock.Now())
-		if len(candidates) == 0 {
+	// 대기 티켓을 보고 매칭 규칙(MatchFunc)이 고른 매치를 차례로 할당한다.
+	// 할당이 실패하면 남은 매치는 대기열에 그대로 두고 다음 틱으로 미룬다.
+	matches := e.match(mode, e.pool.List(mode.Name), e.clock.Now())
+	for _, chosen := range matches {
+		if ctx.Err() != nil {
 			return
 		}
+		// 고른 뒤 빼기 전에 취소·만료된 티켓은 Remove 결과에서 빠진다.
+		candidates := e.pool.Remove(chosen...)
 
-		// 큐에서 꺼내는 사이 취소된 티켓은 버린다.
+		// 꺼낸 직후 취소된 티켓은 할당을 시작하지 못하므로 버린다.
 		players := make([]*Ticket, 0, len(candidates))
 		for _, t := range candidates {
 			if t.TryBeginAllocation() {
@@ -241,15 +291,14 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 	}
 }
 
-// returnToQueue는 할당 중인 티켓을 QUEUED로 되돌리고 대기열 맨 앞에 다시 넣는다.
+// returnToQueue는 할당 중인 티켓을 QUEUED로 되돌리고 대기열에 다시 넣는다.
+// 대기열은 생성 순이라, 오래 기다린 이 티켓들은 원래 자리(앞쪽)로 돌아간다.
 func (e *Engine) returnToQueue(players []*Ticket) {
-	returned := make([]*Ticket, 0, len(players))
 	for _, p := range players {
 		if p.TryReturnToQueue() {
-			returned = append(returned, p)
+			e.pool.Add(p)
 		}
 	}
-	e.pool.Return(returned)
 }
 
 func (e *Engine) backingOff(gameMode string) bool {
@@ -287,6 +336,9 @@ func newID() string {
 func (o Options) Validate() error {
 	if o.TickInterval <= 0 {
 		return errors.New("tickInterval must be positive")
+	}
+	if o.IdleTimeout < 0 {
+		return errors.New("idleTimeout must not be negative")
 	}
 	if o.MaxAllocationAttempts < 1 {
 		return errors.New("maxAllocationAttempts must be at least 1")

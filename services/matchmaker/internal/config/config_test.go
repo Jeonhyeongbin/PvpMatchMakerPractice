@@ -79,6 +79,10 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 			yaml:    "matchmaking:\n  tickIntervalMs: 500\n",
 			wantErr: "unknown field",
 		},
+		"negative idle timeout": {
+			yaml:    "matchmaking:\n  idleTimeout: -1s\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
+			wantErr: "idleTimeout must not be negative",
+		},
 		"numeric duration": {
 			yaml:    "matchmaking:\n  tickInterval: 500\n",
 			wantErr: "duration must be a string",

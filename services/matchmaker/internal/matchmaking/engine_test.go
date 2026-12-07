@@ -80,6 +80,7 @@ func TestBelowMinPlayersNeverMatches(t *testing.T) {
 func TestNoCapacityReturnsPlayersToFrontInOrderAndBacksOff(t *testing.T) {
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
 	h.allocator.Then(allocation.ErrNoCapacity)
+	// 세 티켓의 생성 시각은 똑같다. 그래도 만든 순서(a, b, c)가 지켜져야 한다.
 	a, b, c := h.enqueue("a"), h.enqueue("b"), h.enqueue("c")
 
 	h.tick()
@@ -133,7 +134,7 @@ func TestQueuedTicketExpiresAfterTimeout(t *testing.T) {
 	h.tick()
 
 	assertStatus(t, StatusExpired, a)
-	if n := h.pool.Len(testMode); n != 0 {
+	if n := len(h.pool.List(testMode)); n != 0 {
 		t.Errorf("queue length = %d, want 0", n)
 	}
 }

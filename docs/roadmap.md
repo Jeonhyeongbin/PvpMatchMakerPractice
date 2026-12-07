@@ -59,6 +59,29 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | Agones 호출에 지수 백오프·지터 재시도와 회로 차단기, `context`로 호출별 타임아웃 | 재시도와 장애 격리. Agones API 장애가 매치메이커 전체를 멈추지 않음 |
 | 장애 테스트 | 리더 강제 종료, Redis 재시작, Agones 오류 주입 상황의 동작을 테스트와 문서로 남김 |
 
+티켓 대기열을 직접 Redis로 옮길지, Open Match 2(om-core)에 맡길지는 아래 "Open Match 2 도입" 2단계를 마친 뒤 정한다. om-core를 쓰면 이 마일스톤의 대기열 Redis 작업은 om-core 배포로 바뀌고, 리더 선출·멱등 키·재시도는 그대로 남는다.
+
+### Open Match 2 도입 (단계적, 검토 중)
+
+[Open Match 2](https://github.com/googleforgames/open-match2)는 티켓 보관과 매칭 호출을 맡는 `om-core`와, 매치를 실제로 만드는 MMF(Matchmaking Function), 그리고 매치를 받아 게임 서버를 할당하는 디렉터로 나뉜다. 지금 매치메이커의 `Pool`(대기열)과 `FIFOMatch`(매칭 규칙), `Engine`(할당)이 각각 이 세 역할에 대응하므로, 인터페이스 경계를 하나씩 바꿔 끼우는 방식으로 옮긴다. 각 단계가 끝날 때마다 기존 테스트가 그대로 통과해야 한다.
+
+공식 저장소 기준으로 확인한 OM2의 동작:
+
+- 티켓은 `CreateTicket` 직후 비활성 상태라 매칭 대상이 아니다. `ActivateTickets`로 활성화해야 풀에 들어간다. 정해진 TTL이 지나면 만료된다.
+- 디렉터가 `InvokeMatchmakingFunctions`에 Profile(이름 붙은 Pool 묶음)을 보내면, om-core가 필터(태그, 문자열 일치, 숫자 범위, 생성 시각 범위)로 Pool마다 티켓을 채워 MMF에 넘기고, MMF가 돌려준 매치를 스트림으로 돌려준다.
+- 매치에 들어간 티켓은 om-core가 자동으로 비활성화한다. 할당에 실패하면 디렉터가 다시 활성화해야 한다.
+- 게임 서버 할당은 OM2가 하지 않는다. 할당 결과 전달용 `WatchAssignments`는 폐기 예정이라, 접속 정보는 지금처럼 매치메이커의 `GetTicket`으로 돌려준다.
+- 동시에 여러 MMF 호출이 같은 티켓을 고르는 것을 막아 주지 않는다. 디렉터는 한 곳에서만 돈다(M3 리더 선출과 연결).
+- 아직 공개 프리뷰 단계라 API가 바뀔 수 있다. 시작할 때 최신 릴리스와 proto를 다시 확인한다.
+
+| 단계 | 작업 | 완료 기준 |
+|---|---|---|
+| 0. 경계 분리 ✅ | 대기열을 `Pool` 인터페이스(`MemoryPool`)로, 게임 모드 설정을 `GameModes`로 분리 | Engine·Service가 `Pool`로만 대기열을 씀. 기존 테스트 통과 |
+| 1. 매칭 규칙 분리 ✅ | 매치 판단(최대 인원, 최소 인원과 최대 대기)을 "대기 티켓 목록 → 매치 목록" 모양의 순수 함수 `FIFOMatch`(`MatchFunc` 타입)로 분리. `Pool`은 `Add`(넣기), `Remove`(빼기), `List`(보기) 세 개로 축소. 만료와 되돌리기도 Engine이 이 세 개를 조합해 처리 | 규칙 함수를 테이블 테스트로 단독 검증. `MemoryPool`은 생성 순 보관만 담당 |
+| 2. om-core 로컬 실행과 `Pool` 구현 | om-core를 로컬(또는 minikube)에 띄우고 `OpenMatchPool` 추가. 티켓 생성 후 활성화, 게임 모드는 Pool 필터로 구분. 설정으로 `memory` \| `openmatch` 선택 | 설정만 바꿔 같은 시나리오(생성, 매칭, 취소, 만료)가 두 구현에서 통과. 통합 테스트는 `integration` 태그로 분리 |
+| 3. MMF 분리 | 1단계 규칙 함수를 별도 gRPC MMF 서버로 감싸고, 엔진이 디렉터로서 `InvokeMatchmakingFunctions` 호출 | 매치가 MMF에서 나오고, 엔진은 할당과 결과 기록만 함. 할당 실패 시 티켓 재활성화 |
+| 4. 정리와 비교 문서 | 남은 `MemoryPool` 경로를 개발용으로만 유지, 리더 선출(M3)과 결합, 직접 구현과 OM2의 장단점을 ADR로 남김 | 리더 Pod를 지워도 디렉터가 이어받음. ADR 작성 |
+
 ### M4. 세션 서비스와 DB
 
 | 작업 | 완료 기준 |

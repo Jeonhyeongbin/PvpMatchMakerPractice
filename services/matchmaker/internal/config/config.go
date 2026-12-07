@@ -28,6 +28,7 @@ type Config struct {
 type MatchmakingConfig struct {
 	TickInterval          Duration                  `json:"tickInterval"`
 	QueueTimeout          Duration                  `json:"queueTimeout"`
+	IdleTimeout           Duration                  `json:"idleTimeout"`
 	TicketRetention       Duration                  `json:"ticketRetention"`
 	MaxAllocationAttempts int                       `json:"maxAllocationAttempts"`
 	NoCapacityBackoff     Duration                  `json:"noCapacityBackoff"`
@@ -93,6 +94,7 @@ func Default() Config {
 		Matchmaking: MatchmakingConfig{
 			TickInterval:          Duration(500 * time.Millisecond),
 			QueueTimeout:          Duration(120 * time.Second),
+			IdleTimeout:           Duration(30 * time.Second),
 			TicketRetention:       Duration(300 * time.Second),
 			MaxAllocationAttempts: 3,
 			NoCapacityBackoff:     Duration(2 * time.Second),
@@ -170,6 +172,7 @@ func (c Config) MatchmakingOptions() matchmaking.Options {
 	return matchmaking.Options{
 		TickInterval:          time.Duration(m.TickInterval),
 		QueueTimeout:          time.Duration(m.QueueTimeout),
+		IdleTimeout:           time.Duration(m.IdleTimeout),
 		TicketRetention:       time.Duration(m.TicketRetention),
 		MaxAllocationAttempts: m.MaxAllocationAttempts,
 		NoCapacityBackoff:     time.Duration(m.NoCapacityBackoff),

@@ -123,7 +123,7 @@ li{margin-bottom:6px}
       <div><b>4</b><span>gRPC 메서드</span></div>
       <div><b>6</b><span>티켓 상태</span></div>
       <div><b>2쌍</b><span>교체 가능한 구현</span></div>
-      <div><b>36</b><span>통과한 테스트</span></div>
+      <div><b>47</b><span>통과한 테스트</span></div>
     </div>
   </div>
 </header>
@@ -138,7 +138,7 @@ li{margin-bottom:6px}
     <p>위 줄은 gRPC 요청을 처리하는 쪽, 아래 줄은 매칭 루프다. 두 쪽은 서로를 직접 부르지 않고 가운데 줄의 <b>티켓 저장소와 큐</b>만 함께 쓴다. 코발트 선이 매칭 루프의 경로다.</p>
     <figure style="margin:0">
       <div class="diagram">
-        <svg class="wide" viewBox="0 0 1100 540" role="img" aria-label="클라이언트는 API 게이트웨이를 거쳐 gRPC로 server.Matchmaking을 호출하고, 이것이 matchmaking.Service를 거쳐 Store와 Queues에 쓴다. 매칭 루프는 Engine.Run이 Engine.RunOnce를 호출해 큐에서 인원을 꺼내 Router와 Allocator를 거쳐 Agones에 서버를 요청한다">
+        <svg class="wide" viewBox="0 0 1100 540" role="img" aria-label="클라이언트는 API 게이트웨이를 거쳐 gRPC로 server.Matchmaking을 호출하고, 이것이 matchmaking.Service를 거쳐 Store와 Pool에 쓴다. 매칭 루프는 Engine.Run이 Engine.RunOnce를 호출해 큐에서 인원을 꺼내 Router와 Allocator를 거쳐 Agones에 서버를 요청한다">
           <rect class="zn" x="190" y="20" width="900" height="135" rx="6"/>
           <rect class="zn" x="190" y="180" width="900" height="130" rx="6"/>
           <rect class="zn" x="190" y="340" width="900" height="185" rx="6"/>
@@ -173,8 +173,8 @@ li{margin-bottom:6px}
           <text class="su" x="570" y="266" text-anchor="middle">티켓 · 플레이어별 활성 티켓</text>
 
           <rect class="bx" x="720" y="215" width="200" height="72" rx="6"/>
-          <text class="ti" x="820" y="246" text-anchor="middle">Queues</text>
-          <text class="su" x="820" y="266" text-anchor="middle">게임 모드별 FIFO 큐</text>
+          <text class="ti" x="820" y="246" text-anchor="middle">Pool</text>
+          <text class="su" x="820" y="266" text-anchor="middle">대기열 인터페이스 · MemoryPool</text>
 
           <rect class="bx" x="215" y="400" width="200" height="72" rx="6"/>
           <text class="ti" x="315" y="431" text-anchor="middle">Engine.Run</text>
@@ -204,7 +204,7 @@ li{margin-bottom:6px}
           <line class="ar" x1="570" y1="132" x2="570" y2="213" marker-end="url(#m)"/>
           <text class="lb" x="580" y="177">TryAdd · Get</text>
           <line class="ar" x1="660" y1="118" x2="770" y2="213" marker-end="url(#m)"/>
-          <text class="lb" x="730" y="160">Enqueue · Remove</text>
+          <text class="lb" x="730" y="160">Add · Remove</text>
           <line class="ar" x1="660" y1="96" x2="888" y2="96" marker-end="url(#m)"/>
           <text class="lb" x="775" y="87" text-anchor="middle">생성 · 완료 수 기록</text>
 
@@ -213,7 +213,7 @@ li{margin-bottom:6px}
           <line class="arc" x1="570" y1="400" x2="570" y2="289" marker-end="url(#mc)"/>
           <text class="lbc" x="580" y="332">Release · Purge</text>
           <line class="arc" x1="640" y1="400" x2="790" y2="289" marker-end="url(#mc)"/>
-          <text class="lbc" x="726" y="330">TakeMatch · ReturnToFront</text>
+          <text class="lbc" x="726" y="330">List · Remove · Add</text>
           <line class="arc" x1="660" y1="420" x2="728" y2="406" marker-end="url(#mc)"/>
           <text class="lbc" x="694" y="398" text-anchor="middle">Prepare</text>
           <line class="arc" x1="660" y1="452" x2="728" y2="480" marker-end="url(#mc)"/>
@@ -269,7 +269,7 @@ li{margin-bottom:6px}
           <line class="arw" x1="750" y1="172" x2="898" y2="236" marker-end="url(#mw)"/>
           <text class="lbw" x="842" y="232" text-anchor="middle">오류 한도 초과</text>
           <path class="arw" d="M670,188 C670,282 350,282 350,190" marker-end="url(#mw)"/>
-          <text class="lbw" x="510" y="300" text-anchor="middle">용량 부족 · 일시 오류: 원래 순서대로 큐 맨 앞으로</text>
+          <text class="lbw" x="510" y="300" text-anchor="middle">용량 부족 · 일시 오류: 생성 순 원래 자리로</text>
         </svg>
       </div>
       <figcaption>점선 상자(Cancelled, Expired)와 Matched, Failed가 끝난 상태다. 끝나면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남는다. API에서는 <code>TICKET_STATUS_QUEUED</code>처럼 proto enum 이름으로 보인다.</figcaption>
@@ -303,7 +303,7 @@ li{margin-bottom:6px}
 <section class="band alt" id="rules">
   <div class="wrap">
     <h2>매치는 "꽉 찼거나, 충분히 기다렸거나" 둘 중 하나일 때 만들어진다</h2>
-    <p><code>Queue.TakeMatch</code>가 판단한다. 아래 예시는 기본 설정인 minPlayers 2, maxPlayers 8, maxWait 20s 기준이고, 원 안의 숫자는 대기한 초다.</p>
+    <p>매칭 규칙 함수 <code>FIFOMatch</code>가 판단한다. 대기열을 바꾸지 않는 순수 함수라서, 엔진이 <code>Pool.List</code>로 받은 대기 티켓을 넘기면 묶을 매치 목록만 돌려준다. Open Match 2의 MMF에 해당한다. 아래 예시는 기본 설정인 minPlayers 2, maxPlayers 8, maxWait 20s 기준이고, 원 안의 숫자는 대기한 초다.</p>
     <div class="rules">
       <div class="rule">
         <div class="q"><i class="take">31</i><i class="take">28</i><i class="take">25</i><i class="take">19</i><i class="take">12</i><i class="take">8</i><i class="take">4</i><i class="take">1</i><i>0</i></div>
@@ -327,34 +327,37 @@ li{margin-bottom:6px}
       </div>
     </div>
     <div class="cols" style="margin-top:22px">
-      <div class="code"><span class="file">internal/matchmaking/queue.go · TakeMatch (요약)</span><button class="cp" type="button">복사</button><pre><code><span class="kw">switch</span> {
-<span class="kw">case</span> count >= q.Options.MaxPlayers:
-	take = q.Options.MaxPlayers
-<span class="kw">case</span> count >= q.Options.MinPlayers &amp;&amp;
-	now.Sub(front.CreatedAt) >= q.Options.MaxWait:
-	take = count
-<span class="kw">default</span>:
-	<span class="kw">return</span> nil
-}</code></pre></div>
-      <div class="code"><span class="file">internal/matchmaking/engine.go · processQueue</span><button class="cp" type="button">복사</button><pre><code><span class="kw">for</span> ctx.Err() == nil {
-	candidates := q.TakeMatch(e.clock.Now())
-	<span class="kw">if</span> len(candidates) == 0 {
+      <div class="code"><span class="file">internal/matchmaking/match.go · FIFOMatch</span><button class="cp" type="button">복사</button><pre><code>rest := waiting
+<span class="kw">for</span> len(rest) >= mode.MaxPlayers {
+	matches = append(matches, rest[:mode.MaxPlayers:mode.MaxPlayers])
+	rest = rest[mode.MaxPlayers:]
+}
+<span class="kw">if</span> len(rest) > 0 &amp;&amp; len(rest) >= mode.MinPlayers &amp;&amp;
+	now.Sub(rest[0].CreatedAt) >= mode.MaxWait {
+	matches = append(matches, rest)
+}
+<span class="kw">return</span> matches</code></pre></div>
+      <div class="code"><span class="file">internal/matchmaking/engine.go · processMode</span><button class="cp" type="button">복사</button><pre><code>matches := e.match(mode, e.pool.List(mode.Name), e.clock.Now())
+<span class="kw">for</span> _, chosen := <span class="kw">range</span> matches {
+	<span class="kw">if</span> ctx.Err() != nil {
 		<span class="kw">return</span>
 	}
+	<span class="cm">// 고른 뒤 빼기 전에 취소·만료된 티켓은 Remove 결과에서 빠진다.</span>
+	candidates := e.pool.Remove(chosen...)
 
-	<span class="cm">// 큐에서 꺼내는 사이 취소된 티켓은 버린다.</span>
+	<span class="cm">// 꺼낸 직후 취소된 티켓은 할당을 시작하지 못하므로 버린다.</span>
 	players := make([]*Ticket, 0, len(candidates))
 	<span class="kw">for</span> _, t := <span class="kw">range</span> candidates {
 		<span class="kw">if</span> t.TryBeginAllocation() {
 			players = append(players, t)
 		}
 	}
-	<span class="kw">if</span> len(players) &lt; q.Options.MinPlayers {
-		returnToQueue(q, players)
+	<span class="kw">if</span> len(players) &lt; mode.MinPlayers {
+		e.returnToQueue(players)
 		<span class="kw">return</span>
 	}
 
-	<span class="kw">if</span> !e.allocateMatch(ctx, q, players) {
+	<span class="kw">if</span> !e.allocateMatch(ctx, mode, players) {
 		<span class="kw">return</span>
 	}
 }</code></pre></div>
@@ -372,8 +375,8 @@ li{margin-bottom:6px}
         <thead><tr><th>결과</th><th>티켓 처리</th><th>그 모드의 다음 시도</th></tr></thead>
         <tbody>
           <tr><td><span class="tag t-ok">err == nil</span></td><td>전원 Matched, 접속 정보 기록, 플레이어 잠금 해제</td><td>같은 틱에서 바로 다음 매치 시도</td></tr>
-          <tr><td><span class="tag t-mu">ErrNoCapacity</span></td><td>전원 Queued로 되돌려 큐 맨 앞에 원래 순서대로</td><td>2초 쉼 (Fleet 확장 대기)</td></tr>
-          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>시도 횟수가 3회에 도달한 티켓은 Failed, 나머지는 큐 맨 앞으로</td><td>2초 쉼</td></tr>
+          <tr><td><span class="tag t-mu">ErrNoCapacity</span></td><td>전원 Queued로 되돌려 대기열의 원래 자리(생성 순)로</td><td>2초 쉼 (Fleet 확장 대기)</td></tr>
+          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>시도 횟수가 3회에 도달한 티켓은 Failed, 나머지는 대기열의 원래 자리로</td><td>2초 쉼</td></tr>
         </tbody>
       </table>
       <div class="panel">
@@ -464,7 +467,7 @@ li{margin-bottom:6px}
         <thead><tr><th>객체</th><th>보호하는 것</th><th>방식</th></tr></thead>
         <tbody>
           <tr><td><code>Ticket</code></td><td>상태, 시도 횟수, 결과</td><td>티켓마다 <code>sync.Mutex</code></td></tr>
-          <tr><td><code>Queue</code></td><td>대기열 순서</td><td>큐마다 <code>sync.Mutex</code> + <code>container/list</code></td></tr>
+          <tr><td><code>MemoryPool</code></td><td>모드별 대기열 순서</td><td><code>sync.Mutex</code> 하나 + 모드마다 <code>container/list</code></td></tr>
           <tr><td><code>Store</code></td><td>티켓 목록, 플레이어별 활성 티켓</td><td><code>sync.Mutex</code> 하나. 잠금 순서는 Store → Ticket 한 방향</td></tr>
           <tr><td><code>Engine</code></td><td>모드별 백오프 시각</td><td><code>sync.Mutex</code> + map</td></tr>
         </tbody>
@@ -541,8 +544,10 @@ li{margin-bottom:6px}
         <tr><td><code>internal/matchmaking/service.go</code></td><td>티켓 생성(모드 확인, 중복 방지), 조회, 취소, 게임 모드 목록</td></tr>
         <tr><td><code>internal/matchmaking/ticket.go</code></td><td>티켓 상태와 원자적 전이, 일관된 스냅숏</td></tr>
         <tr><td><code>internal/matchmaking/store.go</code></td><td>티켓 보관, 플레이어당 활성 티켓 1개 보장, 오래된 티켓 정리</td></tr>
-        <tr><td><code>internal/matchmaking/queue.go</code></td><td>모드별 FIFO 큐, 매치 판단, 맨 앞으로 되돌리기, 만료 대상 꺼내기</td></tr>
-        <tr><td><code>internal/matchmaking/engine.go</code></td><td>틱 한 번의 로직(만료, 정리, 매치 구성, 할당, 결과 반영, 백오프)과 주기 실행, 설정 검증</td></tr>
+        <tr><td><code>internal/matchmaking/modes.go</code></td><td>게임 모드 설정(최소·최대 인원, 최대 대기, Fleet 선택), 대소문자 무시 조회</td></tr>
+        <tr><td><code>internal/matchmaking/match.go</code></td><td>매칭 규칙: <code>MatchFunc</code> 타입과 <code>FIFOMatch</code>(대기 티켓 → 매치 목록, 순수 함수)</td></tr>
+        <tr><td><code>internal/matchmaking/pool.go</code></td><td><code>Pool</code> 인터페이스(<code>Add</code> 넣기, <code>Remove</code> 빼기, <code>List</code> 보기)와 <code>MemoryPool</code>: 모드별로 생성 순 대기열을 둔다. 누구를 매칭·만료할지는 정하지 않는다</td></tr>
+        <tr><td><code>internal/matchmaking/engine.go</code></td><td>틱 한 번의 로직(대기 시간·하트비트 만료, 정리, 매치 구성, 할당, 결과 반영, 백오프)과 주기 실행, 설정 검증</td></tr>
         <tr><td><code>internal/allocation/*.go</code></td><td>할당 인터페이스, Fake·Agones 구현, Agones 요청 본문과 응답 해석</td></tr>
         <tr><td><code>internal/routing/routing.go</code></td><td>라우터 인터페이스, Direct·Quilkin 구현</td></tr>
         <tr><td><code>internal/config/config.go</code></td><td>YAML 설정 읽기, 기본값, 검증</td></tr>
@@ -554,16 +559,19 @@ li{margin-bottom:6px}
 
 <section class="band alt" id="tests">
   <div class="wrap">
-    <h2>테스트 36개는 시계를 주입해서 기다리지 않는다</h2>
+    <h2>테스트 47개는 시계를 주입해서 기다리지 않는다</h2>
     <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. 외부 라이브러리 없이 표준 <code>testing</code>만 쓴다.</p>
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
       <tbody>
         <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 재시도 한도, 만료, 정리, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
+        <tr><td><code>match_test.go</code></td><td>매칭 규칙 테이블 테스트(대기 없음, 최소 인원 미만, 최대 대기 전후, 만석, 두 묶음, 남은 무리의 대기 기준), 입력 불변, 결과 슬라이스 용량 분리</td></tr>
+        <tr><td><code>pool_test.go</code></td><td>넣는 순서와 상관없이 생성 순 유지, 생성 시각이 똑같은 티켓은 만든 순서(번호)로, 되돌아온 티켓이 원래 자리로, 빼기 전에 빠진 티켓은 Remove 결과에서 제외, List는 복사본</td></tr>
+        <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓의 만료와 재등록, 폴링 중인 티켓 유지, 떠난 플레이어를 매치에서 제외, <code>idleTimeout: 0</code>으로 끄기, 끝난 티켓은 하트비트를 기록하지 않음</td></tr>
         <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>) 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 헬스 체크와 지표</td></tr>
-        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 잘못된 설정 다섯 가지</td></tr>
+        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 잘못된 설정 여섯 가지</td></tr>
       </tbody>
     </table>
     <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 Linux CI에서 돌릴 예정이다.</p>
@@ -575,7 +583,7 @@ li{margin-bottom:6px}
     <h2>알고 있는 한계</h2>
     <div class="cols">
       <ul>
-        <li><b>단일 인스턴스.</b> 티켓과 큐가 메모리에 있어 replicas는 1개여야 하고, 재시작하면 대기 중인 티켓이 사라진다. M3에서 Redis로 옮기고 매칭 루프는 리더 선출로 한 곳에서만 돌린다.</li>
+        <li><b>단일 인스턴스.</b> 티켓과 큐가 메모리에 있어 replicas는 1개여야 하고, 재시작하면 대기 중인 티켓이 사라진다. M3에서 <code>Pool</code>의 Redis 구현을 추가해 바꿔 끼우고, 매칭 루프는 리더 선출로 한 곳에서만 돌린다.</li>
         <li><b>인증 없음.</b> 요청의 <code>player_id</code>를 그대로 믿는다. 게이트웨이의 플레이어 토큰 검증(M2)이 붙으면 토큰의 ID만 쓴다.</li>
       </ul>
       <ul>
@@ -592,7 +600,7 @@ li{margin-bottom:6px}
     {k:'C', n:'클라이언트', x:60},
     {k:'E', n:'gRPC 서버', x:200},
     {k:'T', n:'Service', x:350},
-    {k:'Q', n:'큐 · 저장소', x:500},
+    {k:'Q', n:'Pool · Store', x:500},
     {k:'G', n:'Engine', x:650},
     {k:'R', n:'Router', x:800},
     {k:'A', n:'Allocator', x:950},
@@ -602,10 +610,10 @@ li{margin-bottom:6px}
     {ph:'클라이언트 요청 (게이트웨이가 HTTP/JSON을 gRPC로 바꿔 전달)'},
     {f:'C', t:'E', l:'CreateTicket'},
     {f:'E', t:'T', l:'Create(playerID, mode)'},
-    {f:'T', t:'Q', l:'TryAdd · Enqueue'},
+    {f:'T', t:'Q', l:'TryAdd · Add'},
     {f:'E', t:'C', l:'TICKET_STATUS_QUEUED', r:1},
     {ph:'매칭 루프 · 500ms 틱'},
-    {f:'G', t:'Q', l:'TakeMatch(now)', c:1},
+    {f:'G', t:'Q', l:'List → FIFOMatch → Remove', c:1},
     {f:'Q', t:'G', l:'티켓 N장', r:1, c:1},
     {f:'G', self:1, l:'TryBeginAllocation()', c:1},
     {f:'G', t:'R', l:'Prepare(ticketIDs)', c:1},

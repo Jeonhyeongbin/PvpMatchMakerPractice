@@ -29,6 +29,17 @@ Thumbs.db
 .terraform/
 *.tfvars
 kubeconfig*
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+
+# ---- Claude Code 개인 설정 (PC마다 다름) ----
+.claude/settings.local.json
 
 # ---- Go ----
 *.test

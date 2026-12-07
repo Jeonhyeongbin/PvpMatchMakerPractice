@@ -38,6 +38,8 @@ go test ./...
 
 | 항목 | 설명 |
 |---|---|
+| `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s) |
+| `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 보고 `EXPIRED` (기본 30s, `0s`면 끔). 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 플레이어별 토큰을 준다 |

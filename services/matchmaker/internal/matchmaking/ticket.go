@@ -2,6 +2,7 @@ package matchmaking
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -57,17 +58,55 @@ type Ticket struct {
 	PlayerID  string
 	GameMode  string
 	CreatedAt time.Time
+	// seq는 이 프로세스에서 만든 순서 번호다. 생성 시각이 똑같은 티켓끼리 순서를 정할 때 쓴다.
+	// 만들 때 한 번 정하고 바꾸지 않으므로 잠금 없이 읽어도 된다.
+	seq uint64
 
-	mu            sync.Mutex
-	status        Status
-	completedAt   time.Time
+	mu          sync.Mutex
+	status      Status
+	completedAt time.Time
+	// lastSeen은 클라이언트가 이 티켓을 마지막으로 조회한 시각이다. 하트비트 역할을 한다.
+	lastSeen      time.Time
 	attempts      int
 	assignment    *Assignment
 	failureReason string
 }
 
+// ticketSeq는 티켓 순서 번호를 나눠 주는 카운터다. 여러 고루틴이 동시에 티켓을 만들어도
+// atomic이라 번호가 겹치지 않는다.
+var ticketSeq atomic.Uint64
+
 func NewTicket(id, playerID, gameMode string, createdAt time.Time) *Ticket {
-	return &Ticket{ID: id, PlayerID: playerID, GameMode: gameMode, CreatedAt: createdAt}
+	return &Ticket{
+		ID: id, PlayerID: playerID, GameMode: gameMode, CreatedAt: createdAt,
+		seq: ticketSeq.Add(1), lastSeen: createdAt,
+	}
+}
+
+// queuedBefore는 대기열에서 t가 other보다 앞에 서야 하는지 알려준다.
+// 먼저 만든 티켓이 앞이고, 생성 시각이 똑같으면 먼저 번호를 받은 티켓이 앞이다.
+func (t *Ticket) queuedBefore(other *Ticket) bool {
+	if !t.CreatedAt.Equal(other.CreatedAt) {
+		return t.CreatedAt.Before(other.CreatedAt)
+	}
+	return t.seq < other.seq
+}
+
+// Touch는 클라이언트가 살아 있다는 신호(하트비트)를 기록한다.
+// 끝난 티켓은 더 기다릴 일이 없으므로 갱신하지 않는다.
+func (t *Ticket) Touch(now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.status.Active() && now.After(t.lastSeen) {
+		t.lastSeen = now
+	}
+}
+
+// LastSeen은 마지막 하트비트 시각을 돌려준다. 하트비트가 없었으면 생성 시각이다.
+func (t *Ticket) LastSeen() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.lastSeen
 }
 
 func (t *Ticket) Status() Status {
@@ -140,6 +179,18 @@ func (t *Ticket) TryFail(reason string, now time.Time) bool {
 func (t *Ticket) TryCancel(now time.Time) bool { return t.tryCompleteFromQueued(StatusCancelled, now) }
 
 func (t *Ticket) TryExpire(now time.Time) bool { return t.tryCompleteFromQueued(StatusExpired, now) }
+
+// TryExpireIfIdle은 idleSince 전부터 하트비트가 없는 대기 티켓을 Expired로 바꾼다.
+// 확인과 전이를 한 잠금 안에서 하므로, 그 사이에 들어온 조회(Touch)를 놓치지 않는다.
+func (t *Ticket) TryExpireIfIdle(idleSince, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.status != StatusQueued || !t.lastSeen.Before(idleSince) {
+		return false
+	}
+	t.complete(StatusExpired, now)
+	return true
+}
 
 func (t *Ticket) Snapshot() Snapshot {
 	t.mu.Lock()

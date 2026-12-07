@@ -87,7 +87,9 @@ type harness struct {
 type harnessOpts struct {
 	minPlayers, maxPlayers int
 	maxWait                time.Duration
-	router                 routing.Router
+	// 0이면 하트비트 만료를 끈다. 다른 테스트가 폴링을 신경 쓰지 않도록 기본은 꺼 둔다.
+	idleTimeout time.Duration
+	router      routing.Router
 }
 
 func newHarness(t *testing.T, o harnessOpts) *harness {
@@ -108,6 +110,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	opts := Options{
 		TickInterval:          500 * time.Millisecond,
 		QueueTimeout:          120 * time.Second,
+		IdleTimeout:           o.idleTimeout,
 		TicketRetention:       300 * time.Second,
 		MaxAllocationAttempts: 2,
 		NoCapacityBackoff:     2 * time.Second,
