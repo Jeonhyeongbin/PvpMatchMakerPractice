@@ -180,9 +180,9 @@ func TestCancelThenGetShowsCancelled(t *testing.T) {
 	if got := f.getTicket(t, tk.GetTicketId()).GetStatus(); got != matchmakingv1.TicketStatus_TICKET_STATUS_CANCELLED {
 		t.Errorf("status = %v, want CANCELLED", got)
 	}
-	_, err := f.client.CancelTicket(t.Context(), &matchmakingv1.CancelTicketRequest{TicketId: tk.GetTicketId()})
-	if code := status.Code(err); code != codes.FailedPrecondition {
-		t.Errorf("second cancel code = %v, want FailedPrecondition", code)
+	// 취소는 멱등하다. 응답이 사라져 재시도한 두 번째 취소도 성공한다.
+	if _, err := f.client.CancelTicket(t.Context(), &matchmakingv1.CancelTicketRequest{TicketId: tk.GetTicketId()}); err != nil {
+		t.Errorf("second cancel: %v, want success", err)
 	}
 }
 

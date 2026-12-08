@@ -14,7 +14,7 @@ option go_package = "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/match
 // - INVALID_ARGUMENT (400): 잘못된 player_id, game_mode. 상세는 google.rpc.BadRequest.
 // - ALREADY_EXISTS (409): 플레이어에게 활성 티켓이 이미 있음. 기존 티켓 ID는 google.rpc.ErrorInfo의 metadata["existing_ticket_id"].
 // - NOT_FOUND (404): 티켓이 없음.
-// - FAILED_PRECONDITION (400): 이미 할당 중이거나 끝난 티켓을 취소하려 함.
+// - FAILED_PRECONDITION (400): 이미 할당 중이거나 매칭·만료·실패로 끝난 티켓을 취소하려 함.
 service MatchmakingService {
   // 설정된 게임 모드 목록.
   rpc ListGameModes(ListGameModesRequest) returns (ListGameModesResponse) {
@@ -34,7 +34,7 @@ service MatchmakingService {
     option (google.api.http) = {get: "/v1/tickets/{ticket_id}"};
   }
 
-  // 대기 중인 티켓을 취소한다.
+  // 대기 중인 티켓을 취소한다. 멱등하다: 이미 취소된 티켓을 다시 취소해도 성공한다.
   rpc CancelTicket(CancelTicketRequest) returns (CancelTicketResponse) {
     option (google.api.http) = {delete: "/v1/tickets/{ticket_id}"};
   }

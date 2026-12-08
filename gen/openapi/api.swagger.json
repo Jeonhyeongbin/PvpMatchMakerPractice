@@ -7,7 +7,7 @@
   "tags": [
     {
       "name": "MatchmakingService",
-      "description": "매칭 티켓을 만들고 조회·취소하는 서비스.\n서비스끼리는 gRPC로 호출하고, 클라이언트(UE)는 API 게이트웨이가 google.api.http 주석으로 만든 HTTP/JSON 라우트를 쓴다.\n\n오류 규칙 (gRPC 상태 → 게이트웨이 HTTP 상태):\n- INVALID_ARGUMENT (400): 잘못된 player_id, game_mode. 상세는 google.rpc.BadRequest.\n- ALREADY_EXISTS (409): 플레이어에게 활성 티켓이 이미 있음. 기존 티켓 ID는 google.rpc.ErrorInfo의 metadata[\"existing_ticket_id\"].\n- NOT_FOUND (404): 티켓이 없음.\n- FAILED_PRECONDITION (400): 이미 할당 중이거나 끝난 티켓을 취소하려 함."
+      "description": "매칭 티켓을 만들고 조회·취소하는 서비스.\n서비스끼리는 gRPC로 호출하고, 클라이언트(UE)는 API 게이트웨이가 google.api.http 주석으로 만든 HTTP/JSON 라우트를 쓴다.\n\n오류 규칙 (gRPC 상태 → 게이트웨이 HTTP 상태):\n- INVALID_ARGUMENT (400): 잘못된 player_id, game_mode. 상세는 google.rpc.BadRequest.\n- ALREADY_EXISTS (409): 플레이어에게 활성 티켓이 이미 있음. 기존 티켓 ID는 google.rpc.ErrorInfo의 metadata[\"existing_ticket_id\"].\n- NOT_FOUND (404): 티켓이 없음.\n- FAILED_PRECONDITION (400): 이미 할당 중이거나 매칭·만료·실패로 끝난 티켓을 취소하려 함."
     }
   ],
   "consumes": [
@@ -104,7 +104,7 @@
         ]
       },
       "delete": {
-        "summary": "대기 중인 티켓을 취소한다.",
+        "summary": "대기 중인 티켓을 취소한다. 멱등하다: 이미 취소된 티켓을 다시 취소해도 성공한다.",
         "operationId": "MatchmakingService_CancelTicket",
         "responses": {
           "200": {

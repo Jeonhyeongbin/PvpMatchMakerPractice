@@ -169,14 +169,14 @@ func (e *Engine) expireIdleTickets(now time.Time) {
 	}
 }
 
-// dropExpired는 이미 Expired로 바꾼 티켓을 대기열과 저장소에서 정리한다.
+// dropExpired는 이미 Expired로 바꾼 티켓을 대기열에서 빼고 지표에 기록한다. Store에는 보관 기간 동안 남는다.
 func (e *Engine) dropExpired(gameMode string, expired []*Ticket, reason string) {
 	if len(expired) == 0 {
 		return
 	}
 	e.pool.Remove(expired...)
 	for _, t := range expired {
-		e.complete(t, StatusExpired)
+		e.recordCompleted(t, StatusExpired)
 	}
 	e.log.Info("tickets expired", "game_mode", gameMode, "tickets", len(expired), "reason", reason)
 }
@@ -259,7 +259,7 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 			a := Assignment{MatchID: matchID, Host: ep.Host, Port: ep.Port, RoutingToken: ep.Token, GameServerName: gs.Name}
 			if p.TryAssign(a, now) {
 				e.metrics.Matched(mode.Name, now.Sub(p.CreatedAt))
-				e.complete(p, StatusMatched)
+				e.recordCompleted(p, StatusMatched)
 			}
 		}
 		e.clearBackoff(mode.Name)
@@ -280,7 +280,7 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		retry := make([]*Ticket, 0, len(players))
 		for _, p := range players {
 			if p.AllocationAttempts() >= e.opts.MaxAllocationAttempts && p.TryFail(err.Error(), now) {
-				e.complete(p, StatusFailed)
+				e.recordCompleted(p, StatusFailed)
 			} else {
 				retry = append(retry, p)
 			}
@@ -320,8 +320,9 @@ func (e *Engine) clearBackoff(gameMode string) {
 	delete(e.retryAfter, gameMode)
 }
 
-func (e *Engine) complete(t *Ticket, status Status) {
-	e.store.Release(t)
+// recordCompleted는 끝난 티켓을 지표에 기록한다. 티켓 자체는 Store에 남겨 두고,
+// 보관 기간이 지나면 PurgeCompletedBefore가 지운다.
+func (e *Engine) recordCompleted(t *Ticket, status Status) {
 	e.metrics.TicketCompleted(t.GameMode, status.String())
 }
 

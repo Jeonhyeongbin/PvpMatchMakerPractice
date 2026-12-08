@@ -36,7 +36,7 @@ const (
 // - INVALID_ARGUMENT (400): 잘못된 player_id, game_mode. 상세는 google.rpc.BadRequest.
 // - ALREADY_EXISTS (409): 플레이어에게 활성 티켓이 이미 있음. 기존 티켓 ID는 google.rpc.ErrorInfo의 metadata["existing_ticket_id"].
 // - NOT_FOUND (404): 티켓이 없음.
-// - FAILED_PRECONDITION (400): 이미 할당 중이거나 끝난 티켓을 취소하려 함.
+// - FAILED_PRECONDITION (400): 이미 할당 중이거나 매칭·만료·실패로 끝난 티켓을 취소하려 함.
 type MatchmakingServiceClient interface {
 	// 설정된 게임 모드 목록.
 	ListGameModes(ctx context.Context, in *ListGameModesRequest, opts ...grpc.CallOption) (*ListGameModesResponse, error)
@@ -44,7 +44,7 @@ type MatchmakingServiceClient interface {
 	CreateTicket(ctx context.Context, in *CreateTicketRequest, opts ...grpc.CallOption) (*CreateTicketResponse, error)
 	// 티켓 상태를 조회한다. 클라이언트는 MATCHED가 될 때까지 폴링한다.
 	GetTicket(ctx context.Context, in *GetTicketRequest, opts ...grpc.CallOption) (*GetTicketResponse, error)
-	// 대기 중인 티켓을 취소한다.
+	// 대기 중인 티켓을 취소한다. 멱등하다: 이미 취소된 티켓을 다시 취소해도 성공한다.
 	CancelTicket(ctx context.Context, in *CancelTicketRequest, opts ...grpc.CallOption) (*CancelTicketResponse, error)
 }
 
@@ -107,7 +107,7 @@ func (c *matchmakingServiceClient) CancelTicket(ctx context.Context, in *CancelT
 // - INVALID_ARGUMENT (400): 잘못된 player_id, game_mode. 상세는 google.rpc.BadRequest.
 // - ALREADY_EXISTS (409): 플레이어에게 활성 티켓이 이미 있음. 기존 티켓 ID는 google.rpc.ErrorInfo의 metadata["existing_ticket_id"].
 // - NOT_FOUND (404): 티켓이 없음.
-// - FAILED_PRECONDITION (400): 이미 할당 중이거나 끝난 티켓을 취소하려 함.
+// - FAILED_PRECONDITION (400): 이미 할당 중이거나 매칭·만료·실패로 끝난 티켓을 취소하려 함.
 type MatchmakingServiceServer interface {
 	// 설정된 게임 모드 목록.
 	ListGameModes(context.Context, *ListGameModesRequest) (*ListGameModesResponse, error)
@@ -115,7 +115,7 @@ type MatchmakingServiceServer interface {
 	CreateTicket(context.Context, *CreateTicketRequest) (*CreateTicketResponse, error)
 	// 티켓 상태를 조회한다. 클라이언트는 MATCHED가 될 때까지 폴링한다.
 	GetTicket(context.Context, *GetTicketRequest) (*GetTicketResponse, error)
-	// 대기 중인 티켓을 취소한다.
+	// 대기 중인 티켓을 취소한다. 멱등하다: 이미 취소된 티켓을 다시 취소해도 성공한다.
 	CancelTicket(context.Context, *CancelTicketRequest) (*CancelTicketResponse, error)
 	mustEmbedUnimplementedMatchmakingServiceServer()
 }

@@ -53,6 +53,7 @@ deploy/                        Kubernetes 매니페스트
   - `routing.Router`: `Direct` | `Quilkin`
   - `Clock`: 테스트에서 가짜 시계로 시간을 돌린다
 - 매칭 규칙은 `MatchFunc`(지금은 `FIFOMatch`)라는 순수 함수다. Engine이 `Pool.List`로 대기 티켓을 받아 규칙에 넘기고, 규칙이 고른 매치를 `Pool.Remove`로 꺼낸다. Open Match 2의 MMF 자리다.
+- `Store`는 같은 티켓을 `byTicketID`(조회·취소용)와 `byPlayerID`(플레이어당 진행 중 티켓 하나 검사용) 두 맵으로 찾는다. 끝난 티켓도 보관 기간(`ticketRetention`, 300s) 동안 두 맵에 남고, `PurgeCompletedBefore`가 두 맵에서 함께 지운다.
 - 티켓 상태 전이는 `Ticket`의 `Try...` 메서드가 잠금 안에서 원자적으로 한다. 취소와 할당 시작이 겹쳐도 하나만 성공한다.
 - 도메인 오류는 `matchmaking`에서 sentinel(`ErrXxx`)이나 오류 타입으로 만들고, `server`가 gRPC 상태 코드로 번역한다.
 

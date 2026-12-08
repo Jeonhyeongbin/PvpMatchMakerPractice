@@ -10,7 +10,8 @@ import (
 var (
 	ErrUnknownGameMode = errors.New("unknown game mode")
 	ErrTicketNotFound  = errors.New("ticket not found")
-	// ErrNotCancellable은 이미 할당 중이거나 끝난 티켓을 취소하려 했다는 뜻이다.
+	// ErrNotCancellable은 이미 할당 중이거나 매칭·만료·실패로 끝난 티켓을 취소하려 했다는 뜻이다.
+	// 이미 취소된 티켓을 다시 취소하는 것은 오류가 아니다 (Cancel 참고).
 	ErrNotCancellable = errors.New("ticket is already allocating or completed")
 )
 
@@ -66,16 +67,22 @@ func (s *Service) Get(ticketID string) (*Ticket, error) {
 	return t, nil
 }
 
+// Cancel은 대기 중인 티켓을 취소한다. 멱등하다: 이미 취소된 티켓을 다시 취소해도 성공한다.
+// 응답이 사라져 클라이언트가 취소를 재시도해도 "이미 취소됨"과 "매칭이 먼저 시작되어 취소 불가"를
+// 응답만 보고 구분할 수 있게 하려는 것이다.
 func (s *Service) Cancel(ticketID string) error {
 	t, ok := s.store.Get(ticketID)
 	if !ok {
 		return ErrTicketNotFound
 	}
 	if !t.TryCancel(s.clock.Now()) {
+		if t.Status() == StatusCancelled {
+			// 앞선 요청이 이미 취소했다. 대기열 정리와 지표 기록은 그 요청이 한 번만 했다.
+			return nil
+		}
 		return ErrNotCancellable
 	}
 	s.pool.Remove(t)
-	s.store.Release(t)
 	s.metrics.TicketCompleted(t.GameMode, StatusCancelled.String())
 	return nil
 }

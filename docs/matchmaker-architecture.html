@@ -123,7 +123,7 @@ li{margin-bottom:6px}
       <div><b>4</b><span>gRPC 메서드</span></div>
       <div><b>6</b><span>티켓 상태</span></div>
       <div><b>2쌍</b><span>교체 가능한 구현</span></div>
-      <div><b>47</b><span>통과한 테스트</span></div>
+      <div><b>50</b><span>통과한 테스트</span></div>
     </div>
   </div>
 </header>
@@ -211,7 +211,7 @@ li{margin-bottom:6px}
           <line class="arc" x1="415" y1="436" x2="478" y2="436" marker-end="url(#mc)"/>
           <text class="lbc" x="447" y="427" text-anchor="middle">틱</text>
           <line class="arc" x1="570" y1="400" x2="570" y2="289" marker-end="url(#mc)"/>
-          <text class="lbc" x="580" y="332">Release · Purge</text>
+          <text class="lbc" x="580" y="332">Purge</text>
           <line class="arc" x1="640" y1="400" x2="790" y2="289" marker-end="url(#mc)"/>
           <text class="lbc" x="726" y="330">List · Remove · Add</text>
           <line class="arc" x1="660" y1="420" x2="728" y2="406" marker-end="url(#mc)"/>
@@ -498,7 +498,7 @@ li{margin-bottom:6px}
             <tr><td><code>ListGameModes</code></td><td><code>GET /v1/gamemodes</code></td><td>없음</td></tr>
             <tr><td><code>CreateTicket</code></td><td><code>POST /v1/tickets</code></td><td><code>ALREADY_EXISTS</code> 409, 기존 티켓 ID를 <code>ErrorInfo</code>에 · <code>INVALID_ARGUMENT</code> 400, 필드별 사유를 <code>BadRequest</code>에</td></tr>
             <tr><td><code>GetTicket</code></td><td><code>GET /v1/tickets/{ticket_id}</code></td><td><code>NOT_FOUND</code> 404</td></tr>
-            <tr><td><code>CancelTicket</code></td><td><code>DELETE /v1/tickets/{ticket_id}</code></td><td><code>FAILED_PRECONDITION</code> 400 · <code>NOT_FOUND</code> 404</td></tr>
+            <tr><td><code>CancelTicket</code></td><td><code>DELETE /v1/tickets/{ticket_id}</code></td><td><code>FAILED_PRECONDITION</code> 400 · <code>NOT_FOUND</code> 404. 이미 취소된 티켓을 다시 취소하면 성공(멱등)</td></tr>
           </tbody>
         </table>
         <div class="code"><span class="file">proto/matchmaking/v1/matchmaking.proto</span><button class="cp" type="button">복사</button><pre><code><span class="kw">rpc</span> CreateTicket(CreateTicketRequest) <span class="kw">returns</span> (CreateTicketResponse) {
@@ -559,7 +559,7 @@ li{margin-bottom:6px}
 
 <section class="band alt" id="tests">
   <div class="wrap">
-    <h2>테스트 47개는 시계를 주입해서 기다리지 않는다</h2>
+    <h2>테스트 50개는 시계를 주입해서 기다리지 않는다</h2>
     <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. 외부 라이브러리 없이 표준 <code>testing</code>만 쓴다.</p>
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
@@ -568,7 +568,8 @@ li{margin-bottom:6px}
         <tr><td><code>match_test.go</code></td><td>매칭 규칙 테이블 테스트(대기 없음, 최소 인원 미만, 최대 대기 전후, 만석, 두 묶음, 남은 무리의 대기 기준), 입력 불변, 결과 슬라이스 용량 분리</td></tr>
         <tr><td><code>pool_test.go</code></td><td>넣는 순서와 상관없이 생성 순 유지, 생성 시각이 똑같은 티켓은 만든 순서(번호)로, 되돌아온 티켓이 원래 자리로, 빼기 전에 빠진 티켓은 Remove 결과에서 제외, List는 복사본</td></tr>
         <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓의 만료와 재등록, 폴링 중인 티켓 유지, 떠난 플레이어를 매치에서 제외, <code>idleTimeout: 0</code>으로 끄기, 끝난 티켓은 하트비트를 기록하지 않음</td></tr>
-        <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회</td></tr>
+        <tr><td><code>store_test.go</code></td><td>진행 중인 티켓이 있으면 중복 거절, 끝난 티켓은 조회용으로 남지만 새 티켓은 허용, 보관 기간 뒤 두 맵에서 함께 삭제하되 같은 플레이어의 새 티켓은 유지</td></tr>
+        <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>) 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 헬스 체크와 지표</td></tr>
         <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 잘못된 설정 여섯 가지</td></tr>
@@ -623,7 +624,7 @@ li{margin-bottom:6px}
     {f:'K', t:'A', l:'Allocated · 주소 · 포트', r:1, c:1},
     {f:'A', t:'G', l:'GameServer, nil', r:1, c:1},
     {f:'G', t:'R', l:'Endpoint(gs, ticketID)', c:1},
-    {f:'G', t:'Q', l:'TryAssign · Release', c:1},
+    {f:'G', t:'Q', l:'TryAssign', c:1},
     {ph:'결과 조회'},
     {f:'C', t:'E', l:'GetTicket'},
     {f:'E', t:'C', l:'MATCHED · host · port · token', r:1}

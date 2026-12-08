@@ -65,7 +65,7 @@ services/matchmaker/
 | 잘못된 player_id, game_mode | `INVALID_ARGUMENT` | 400 | `google.rpc.BadRequest` |
 | 활성 티켓이 이미 있음 | `ALREADY_EXISTS` | 409 | `google.rpc.ErrorInfo`의 `existing_ticket_id` |
 | 티켓 없음 | `NOT_FOUND` | 404 | |
-| 할당 중이거나 끝난 티켓 취소 | `FAILED_PRECONDITION` | 400 | |
+| 할당 중이거나 매칭·만료·실패로 끝난 티켓 취소 | `FAILED_PRECONDITION` | 400 | 이미 취소된 티켓을 다시 취소하면 성공 (멱등) |
 
 ## 코드 생성
 

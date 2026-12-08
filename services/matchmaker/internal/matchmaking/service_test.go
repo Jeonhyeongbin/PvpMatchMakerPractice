@@ -57,6 +57,23 @@ func TestCancelRemovesTicketFromQueueAndFreesPlayer(t *testing.T) {
 	}
 }
 
+func TestCancelIsIdempotent(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 4})
+	a := h.enqueue("a")
+
+	if err := h.svc.Cancel(a.ID); err != nil {
+		t.Fatalf("first cancel: %v", err)
+	}
+	// 응답이 사라져 클라이언트가 같은 취소를 다시 보낸 상황.
+	if err := h.svc.Cancel(a.ID); err != nil {
+		t.Errorf("second cancel = %v, want success", err)
+	}
+	assertStatus(t, StatusCancelled, a)
+	if n := len(h.pool.List(testMode)); n != 0 {
+		t.Errorf("queue length = %d, want 0", n)
+	}
+}
+
 func TestMatchedTicketCannotBeCancelled(t *testing.T) {
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
 	a := h.enqueue("a")
