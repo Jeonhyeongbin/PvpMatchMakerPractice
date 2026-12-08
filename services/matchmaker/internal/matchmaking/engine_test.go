@@ -1,6 +1,7 @@
 package matchmaking
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -104,7 +105,7 @@ func TestNoCapacityReturnsPlayersToFrontInOrderAndBacksOff(t *testing.T) {
 }
 
 func TestRepeatedAllocationErrorsFailTheTicket(t *testing.T) {
-	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2}) // MaxAllocationAttempts = 2
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2}) // MaxAllocationErrors = 2
 	boom := errors.New("boom")
 	h.allocator.Then(boom).Then(boom)
 	a, b := h.enqueue("a"), h.enqueue("b")
@@ -124,6 +125,69 @@ func TestRepeatedAllocationErrorsFailTheTicket(t *testing.T) {
 	if _, err := h.svc.Create("a", testMode); err != nil {
 		t.Errorf("re-queue after failure: %v", err)
 	}
+}
+
+// 빈 서버가 없어서 되돌아간 시도는 할당 오류로 세지 않는다.
+// 예전에는 할당을 시작할 때마다 횟수를 올려서, 빈 서버 없음 뒤의 첫 오류 한 번에 Failed가 됐다.
+func TestNoCapacityDoesNotCountTowardAllocationErrors(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2}) // MaxAllocationErrors = 2
+	boom := errors.New("boom")
+	h.allocator.Then(allocation.ErrNoCapacity).Then(allocation.ErrNoCapacity).Then(boom).Then(boom)
+	a, b := h.enqueue("a"), h.enqueue("b")
+
+	// 빈 서버 없음 두 번, 오류 한 번: 오류가 한 번뿐이라 아직 대기 중이어야 한다.
+	for range 3 {
+		h.tick()
+		h.clock.Advance(3 * time.Second) // 백오프(2초)를 넘긴다
+	}
+	assertStatus(t, StatusQueued, a, b)
+
+	// 두 번째 오류에서 Failed.
+	h.tick()
+	assertStatus(t, StatusFailed, a, b)
+	if n := len(h.allocator.Requests()); n != 4 {
+		t.Errorf("allocation requests = %d, want 4", n)
+	}
+}
+
+// 할당 호출이 응답 없이 멈춰도 시간 제한이 지나면 틱이 끝나고, 시간 초과는 할당 오류로 센다.
+func TestAllocationTimeoutCountsAsAllocationError(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2, allocationTimeout: 20 * time.Millisecond})
+	h.allocator.Then(errHang).Then(errHang)
+	a, b := h.enqueue("a"), h.enqueue("b")
+
+	h.tick() // 20ms 뒤 시간 초과로 돌아와야 한다. 멈추면 테스트 전체 제한 시간에 걸린다.
+	assertStatus(t, StatusQueued, a, b)
+
+	h.clock.Advance(3 * time.Second)
+	h.tick()
+	assertStatus(t, StatusFailed, a, b)
+	if got := a.Snapshot().FailureReason; !strings.Contains(got, context.DeadlineExceeded.Error()) {
+		t.Errorf("failure reason = %q, want it to mention %q", got, context.DeadlineExceeded)
+	}
+}
+
+// 서비스가 꺼지면서 끊긴 할당은 할당 오류로 세지 않고 플레이어를 대기열로 되돌린다.
+func TestShutdownDuringAllocationIsNotCounted(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2}) // MaxAllocationErrors = 2
+	boom := errors.New("boom")
+	h.allocator.Then(errHang).Then(boom)
+	a, b := h.enqueue("a"), h.enqueue("b")
+
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		<-h.allocator.hanging // 할당 호출이 멈춘 걸 확인하고
+		stop()                // 서비스 종료
+	}()
+	if err := h.engine.RunOnce(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunOnce = %v, want context.Canceled", err)
+	}
+	assertStatus(t, StatusQueued, a, b)
+
+	// 종료로 끊긴 호출이 세어졌다면 이번 오류가 두 번째라 Failed가 된다.
+	h.clock.Advance(3 * time.Second)
+	h.tick()
+	assertStatus(t, StatusQueued, a, b)
 }
 
 func TestQueuedTicketExpiresAfterTimeout(t *testing.T) {

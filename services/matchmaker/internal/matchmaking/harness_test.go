@@ -2,6 +2,7 @@ package matchmaking
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -35,6 +36,10 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+// errHang을 Then에 넣으면 그 호출은 응답 없이 멈춘다. ctx가 끝나야 ctx.Err()로 돌아온다.
+// Kubernetes API가 멈춘 상황을 흉내 낸다.
+var errHang = errors.New("hang until ctx is done")
+
 // scriptedAllocator는 미리 정해 둔 오류를 순서대로 돌려주고, 받은 요청을 기록한다.
 // 정해 둔 결과가 없으면 gs-N(10.0.0.1:700N)을 할당한다.
 type scriptedAllocator struct {
@@ -42,6 +47,8 @@ type scriptedAllocator struct {
 	scripted []error
 	count    int
 	requests []allocation.Request
+	// hanging은 errHang 호출이 멈추기 시작할 때마다 신호를 하나 보낸다.
+	hanging chan struct{}
 }
 
 func (a *scriptedAllocator) Then(err error) *scriptedAllocator {
@@ -51,19 +58,26 @@ func (a *scriptedAllocator) Then(err error) *scriptedAllocator {
 	return a
 }
 
-func (a *scriptedAllocator) Allocate(_ context.Context, req allocation.Request) (allocation.GameServer, error) {
+func (a *scriptedAllocator) Allocate(ctx context.Context, req allocation.Request) (allocation.GameServer, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.requests = append(a.requests, req)
 	if len(a.scripted) > 0 {
 		err := a.scripted[0]
 		a.scripted = a.scripted[1:]
+		a.mu.Unlock()
+		if errors.Is(err, errHang) {
+			a.hanging <- struct{}{}
+			<-ctx.Done()
+			return allocation.GameServer{}, ctx.Err()
+		}
 		return allocation.GameServer{}, err
 	}
 	a.count++
-	return allocation.GameServer{
+	gs := allocation.GameServer{
 		Name: fmt.Sprintf("gs-%d", a.count), Address: "10.0.0.1", Port: 7000 + a.count, NodeName: "node-a",
-	}, nil
+	}
+	a.mu.Unlock()
+	return gs, nil
 }
 
 func (a *scriptedAllocator) Requests() []allocation.Request {
@@ -89,7 +103,9 @@ type harnessOpts struct {
 	maxWait                time.Duration
 	// 0이면 하트비트 만료를 끈다. 다른 테스트가 폴링을 신경 쓰지 않도록 기본은 꺼 둔다.
 	idleTimeout time.Duration
-	router      routing.Router
+	// 0이면 10초. 시간 초과 테스트에서만 짧게 줄인다.
+	allocationTimeout time.Duration
+	router            routing.Router
 }
 
 func newHarness(t *testing.T, o harnessOpts) *harness {
@@ -106,14 +122,18 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	if o.router == nil {
 		o.router = routing.Direct{}
 	}
+	if o.allocationTimeout == 0 {
+		o.allocationTimeout = 10 * time.Second
+	}
 
 	opts := Options{
-		TickInterval:          500 * time.Millisecond,
-		QueueTimeout:          120 * time.Second,
-		IdleTimeout:           o.idleTimeout,
-		TicketRetention:       300 * time.Second,
-		MaxAllocationAttempts: 2,
-		NoCapacityBackoff:     2 * time.Second,
+		TickInterval:        500 * time.Millisecond,
+		QueueTimeout:        120 * time.Second,
+		IdleTimeout:         o.idleTimeout,
+		TicketRetention:     300 * time.Second,
+		AllocationTimeout:   o.allocationTimeout,
+		MaxAllocationErrors: 2,
+		NoCapacityBackoff:   2 * time.Second,
 		GameModes: map[string]GameModeOptions{
 			testMode: {
 				MinPlayers:    o.minPlayers,
@@ -127,7 +147,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	h := &harness{
 		t:         t,
 		clock:     &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-		allocator: &scriptedAllocator{},
+		allocator: &scriptedAllocator{hanging: make(chan struct{}, 8)},
 		store:     NewStore(),
 		modes:     NewGameModes(opts.GameModes),
 		pool:      NewMemoryPool(),

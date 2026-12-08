@@ -28,6 +28,7 @@ const (
 	resultAllocated  = "Allocated"
 	resultNoCapacity = "NoCapacity"
 	resultError      = "Error"
+	resultTimeout    = "Timeout"
 )
 
 // Options는 매칭 루프 전체에 적용되는 설정이다.
@@ -40,8 +41,12 @@ type Options struct {
 	IdleTimeout time.Duration
 	// 끝난 티켓을 조회용으로 보관하는 시간.
 	TicketRetention time.Duration
-	// 할당 오류가 이 횟수만큼 반복되면 티켓을 Failed로 처리.
-	MaxAllocationAttempts int
+	// Agones 할당 호출 한 번을 기다리는 최대 시간. 넘으면 할당 오류로 센다.
+	// 이 제한이 없으면 Kubernetes API가 멈췄을 때 매칭 루프 전체가 함께 멈춘다.
+	AllocationTimeout time.Duration
+	// 할당 오류(시간 초과 포함)가 이 횟수만큼 쌓인 티켓은 Failed.
+	// 빈 서버 없음과 서비스 종료 중에 끊긴 호출은 세지 않는다.
+	MaxAllocationErrors int
 	// 할당이 실패했을 때 그 모드의 할당 재시도를 미루는 시간.
 	NoCapacityBackoff time.Duration
 	GameModes         map[string]GameModeOptions
@@ -240,12 +245,17 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		Annotations: annotations,
 	}
 
+	// 요청에는 시간 제한이 걸린 자식 ctx를 넘기고, 끊긴 이유는 부모 ctx로 가린다.
+	// 부모(ctx)가 끝났으면 서비스 종료, 부모는 살아 있는데 자식만 끝났으면 시간 초과다.
+	allocCtx, cancel := context.WithTimeout(ctx, e.opts.AllocationTimeout)
+	defer cancel()
+
 	start := time.Now()
-	gs, err := e.allocator.Allocate(ctx, req)
+	gs, err := e.allocator.Allocate(allocCtx, req)
 	elapsed := time.Since(start)
 
 	if err != nil && ctx.Err() != nil {
-		// 종료 중에 끊긴 호출은 할당 실패로 세지 않는다.
+		// 종료 중에 끊긴 호출은 할당 오류로 세지 않는다.
 		e.returnToQueue(players)
 		return false
 	}
@@ -275,11 +285,16 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		return false
 
 	default:
-		e.metrics.AllocationFinished(mode.Name, resultError, elapsed)
-		e.log.Warn("allocation failed", "game_mode", mode.Name, "err", err)
+		// 시간 초과도 여기로 온다. 지표만 따로 남기고 처리는 일반 오류와 같다.
+		result := resultError
+		if errors.Is(err, context.DeadlineExceeded) {
+			result = resultTimeout
+		}
+		e.metrics.AllocationFinished(mode.Name, result, elapsed)
+		e.log.Warn("allocation failed", "game_mode", mode.Name, "result", result, "err", err)
 		retry := make([]*Ticket, 0, len(players))
 		for _, p := range players {
-			if p.AllocationAttempts() >= e.opts.MaxAllocationAttempts && p.TryFail(err.Error(), now) {
+			if p.RecordAllocationError() >= e.opts.MaxAllocationErrors && p.TryFail(err.Error(), now) {
 				e.recordCompleted(p, StatusFailed)
 			} else {
 				retry = append(retry, p)
@@ -341,8 +356,11 @@ func (o Options) Validate() error {
 	if o.IdleTimeout < 0 {
 		return errors.New("idleTimeout must not be negative")
 	}
-	if o.MaxAllocationAttempts < 1 {
-		return errors.New("maxAllocationAttempts must be at least 1")
+	if o.AllocationTimeout <= 0 {
+		return errors.New("allocationTimeout must be positive")
+	}
+	if o.MaxAllocationErrors < 1 {
+		return errors.New("maxAllocationErrors must be at least 1")
 	}
 	if len(o.GameModes) == 0 {
 		return errors.New("at least one game mode is required")

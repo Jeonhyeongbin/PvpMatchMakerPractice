@@ -280,8 +280,8 @@ li{margin-bottom:6px}
         <tbody>
           <tr><td class="nw">Queued → Allocating</td><td><code>TryBeginAllocation</code></td><td>엔진 (큐에서 꺼낸 직후)</td></tr>
           <tr><td class="nw">Allocating → Matched</td><td><code>TryAssign</code></td><td>엔진 (할당 성공)</td></tr>
-          <tr><td class="nw">Allocating → Queued</td><td><code>TryReturnToQueue</code></td><td>엔진 (용량 부족, 일시 오류)</td></tr>
-          <tr><td class="nw">Allocating → Failed</td><td><code>TryFail</code></td><td>엔진 (시도 횟수 초과)</td></tr>
+          <tr><td class="nw">Allocating → Queued</td><td><code>TryReturnToQueue</code></td><td>엔진 (용량 부족, 일시 오류, 시간 초과)</td></tr>
+          <tr><td class="nw">Allocating → Failed</td><td><code>TryFail</code></td><td>엔진 (할당 오류 횟수 초과)</td></tr>
           <tr><td class="nw">Queued → Cancelled</td><td><code>TryCancel</code></td><td>Service (CancelTicket)</td></tr>
           <tr><td class="nw">Queued → Expired</td><td><code>TryExpire</code></td><td>엔진 (대기 120초 초과)</td></tr>
         </tbody>
@@ -293,7 +293,6 @@ li{margin-bottom:6px}
 		<span class="kw">return</span> false
 	}
 	t.status = StatusAllocating
-	t.attempts++
 	<span class="kw">return</span> true
 }</code></pre></div>
     </div>
@@ -376,14 +375,14 @@ li{margin-bottom:6px}
         <tbody>
           <tr><td><span class="tag t-ok">err == nil</span></td><td>전원 Matched, 접속 정보 기록, 플레이어 잠금 해제</td><td>같은 틱에서 바로 다음 매치 시도</td></tr>
           <tr><td><span class="tag t-mu">ErrNoCapacity</span></td><td>전원 Queued로 되돌려 대기열의 원래 자리(생성 순)로</td><td>2초 쉼 (Fleet 확장 대기)</td></tr>
-          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>시도 횟수가 3회에 도달한 티켓은 Failed, 나머지는 대기열의 원래 자리로</td><td>2초 쉼</td></tr>
+          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>할당 오류(10초 시간 초과 포함)가 3회 쌓인 티켓은 Failed, 나머지는 대기열의 원래 자리로. 용량 부족은 횟수에 넣지 않는다</td><td>2초 쉼</td></tr>
         </tbody>
       </table>
       <div class="panel">
         <h3>Agones 응답을 이렇게 해석한다</h3>
         <p><code>status.state</code>가 <code>Allocated</code>면 <code>gameServerName</code>, <code>address</code>, 이름이 <code>default</code>인 포트를 꺼낸다. 이름이 맞는 포트가 없으면 첫 번째 포트를 쓴다.</p>
         <p><code>UnAllocated</code>는 Ready 서버가 없다는 뜻이라 <code>ErrNoCapacity</code>로, <code>Contention</code>과 응답 형식 오류, Kubernetes API 오류는 일반 오류로 바꾼다.</p>
-        <p>서비스가 종료되는 중에 끊긴 호출(<code>ctx</code> 취소)은 실패로 세지 않고 플레이어를 큐로 되돌린다. 백오프는 모드별로 따로 관리하므로 다른 게임 모드는 영향을 받지 않는다.</p>
+        <p>할당 호출에는 <code>allocationTimeout</code>(10초) 제한이 걸린 자식 <code>ctx</code>를 넘긴다. 부모 <code>ctx</code>가 살아 있는데 끊겼으면 시간 초과라 일반 오류로 세고, 부모가 끝났으면 서비스 종료 중이라 실패로 세지 않고 플레이어를 큐로 되돌린다. 백오프는 모드별로 따로 관리하므로 다른 게임 모드는 영향을 받지 않는다.</p>
       </div>
     </div>
   </div>
@@ -559,12 +558,12 @@ li{margin-bottom:6px}
 
 <section class="band alt" id="tests">
   <div class="wrap">
-    <h2>테스트 50개는 시계를 주입해서 기다리지 않는다</h2>
+    <h2>테스트 53개는 시계를 주입해서 기다리지 않는다</h2>
     <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. 외부 라이브러리 없이 표준 <code>testing</code>만 쓴다.</p>
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
       <tbody>
-        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 재시도 한도, 만료, 정리, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
+        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 오류 한도, 용량 부족은 오류로 세지 않음, 할당 시간 초과, 종료 중 끊긴 할당은 세지 않음, 만료, 정리, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
         <tr><td><code>match_test.go</code></td><td>매칭 규칙 테이블 테스트(대기 없음, 최소 인원 미만, 최대 대기 전후, 만석, 두 묶음, 남은 무리의 대기 기준), 입력 불변, 결과 슬라이스 용량 분리</td></tr>
         <tr><td><code>pool_test.go</code></td><td>넣는 순서와 상관없이 생성 순 유지, 생성 시각이 똑같은 티켓은 만든 순서(번호)로, 되돌아온 티켓이 원래 자리로, 빼기 전에 빠진 티켓은 Remove 결과에서 제외, List는 복사본</td></tr>
         <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓의 만료와 재등록, 폴링 중인 티켓 유지, 떠난 플레이어를 매치에서 제외, <code>idleTimeout: 0</code>으로 끄기, 끝난 티켓은 하트비트를 기록하지 않음</td></tr>
@@ -572,7 +571,7 @@ li{margin-bottom:6px}
         <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>) 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 헬스 체크와 지표</td></tr>
-        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 잘못된 설정 여섯 가지</td></tr>
+        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 잘못된 설정 일곱 가지</td></tr>
       </tbody>
     </table>
     <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 Linux CI에서 돌릴 예정이다.</p>
