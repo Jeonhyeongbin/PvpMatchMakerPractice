@@ -34,7 +34,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 |---|---|
 | A. Windows 에디터 서버로 접속 | 클라이언트가 `open 127.0.0.1:7777`로 접속, 두 플러그인 로그 확인 |
 | A-Linux. Linux 서버 패키징과 Docker 실행 | 컨테이너 서버에 Windows 클라이언트 접속 |
-| B. 클라이언트 매칭 플러그인 | 콘솔 명령 `Matchmake elimination`으로 티켓 생성, 폴링, 자동 접속 |
+| B. 클라이언트 매칭 플러그인 | 콘솔 명령 `Matchmake elimination`으로 티켓 생성, 폴링, 자동 접속. 재시도와 취소 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다 |
 | C. 데디서버 Agones 연동 | 로컬 SDK 서버로 Ready, Health, Shutdown 확인. 허용 목록에 없는 플레이어 접속 거부 |
 
 ### M2. API 계층: Protobuf 계약, gRPC, 게이트웨이

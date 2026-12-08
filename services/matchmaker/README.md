@@ -40,6 +40,8 @@ go test ./...
 |---|---|
 | `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s) |
 | `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 보고 `EXPIRED` (기본 30s, `0s`면 끔). 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
+| `matchmaking.ticketRetention` | 끝난 티켓을 지우기 전까지 보관하는 시간. 이 시간 안에는 `GetTicket`으로 결과를 볼 수 있다 (기본 300s) |
+| `matchmaking.maxAllocationAttempts` | 할당을 이 횟수 이상 시도한 티켓이 할당 오류를 받으면 `FAILED` (기본 3). 빈 서버가 없을 때는 `FAILED`로 만들지 않고 대기열로 되돌린다 |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 플레이어별 토큰을 준다 |
@@ -66,6 +68,65 @@ services/matchmaker/
 | 활성 티켓이 이미 있음 | `ALREADY_EXISTS` | 409 | `google.rpc.ErrorInfo`의 `existing_ticket_id` |
 | 티켓 없음 | `NOT_FOUND` | 404 | |
 | 할당 중이거나 매칭·만료·실패로 끝난 티켓 취소 | `FAILED_PRECONDITION` | 400 | 이미 취소된 티켓을 다시 취소하면 성공 (멱등) |
+
+## 클라이언트 연동 흐름
+
+UE 클라이언트(M1 `LyraMatchmaking` 플러그인)가 따를 순서다. HTTP 경로는 M2 API 게이트웨이가 생긴 뒤의 것이고, 그 전에는 같은 이름의 gRPC 메서드를 부른다.
+
+| 하는 일 | HTTP (게이트웨이) | gRPC |
+|---|---|---|
+| 게임 모드 목록 | `GET /v1/gamemodes` | `ListGameModes` |
+| 대기열 참가 | `POST /v1/tickets` | `CreateTicket` |
+| 상태 조회 (하트비트) | `GET /v1/tickets/{ticket_id}` | `GetTicket` |
+| 취소 | `DELETE /v1/tickets/{ticket_id}` | `CancelTicket` |
+
+### 티켓 상태
+
+```
+QUEUED ──매치 성사──▶ ALLOCATING ──서버 할당 성공──▶ MATCHED
+  │                     ├─ 빈 서버 없음, 일시적 할당 오류 ──▶ QUEUED (원래 자리로)
+  │                     └─ maxAllocationAttempts번째 시도에서도 할당 오류 ──▶ FAILED
+  ├─ 취소 ──▶ CANCELLED
+  └─ queueTimeout 초과, 또는 idleTimeout 동안 조회 없음 ──▶ EXPIRED
+```
+
+`MATCHED`, `FAILED`, `CANCELLED`, `EXPIRED`는 끝난 상태다. 끝난 티켓은 `ticketRetention`(300s) 동안 조회할 수 있고, 그 뒤에는 `NOT_FOUND`가 된다.
+
+### 1. 참가
+
+1. 참가 버튼을 누르는 즉시 비활성화한다. 연타로 요청이 여러 번 나가는 것을 막는다.
+2. `CreateTicket`을 부르고 응답의 `ticket.ticket_id`를 저장한다.
+3. 응답이 오지 않으면(타임아웃, 연결 끊김) 1s, 2s, 4s 간격으로 같은 요청을 다시 보낸다.
+   - 첫 요청이 실제로는 서버에 도착했을 수 있다. 그래서 재시도가 `ALREADY_EXISTS`(409)를 받으면 실패가 아니라 **성공**으로 본다. `google.rpc.ErrorInfo`의 `metadata["existing_ticket_id"]`를 티켓 ID로 쓰고 폴링으로 넘어간다.
+4. `INVALID_ARGUMENT`(400)는 다시 보내도 같으므로 재시도하지 않는다. 오류를 보여 주고 버튼을 다시 켠다.
+5. 재시도를 모두 실패하면 버튼을 다시 켠다.
+
+### 2. 폴링
+
+- 티켓 ID로 `GetTicket`을 2~5초마다 부른다.
+- **이 조회가 하트비트다.** `idleTimeout`(30s) 동안 조회가 없으면 서버는 클라이언트가 떠났다고 보고 대기 티켓을 `EXPIRED`로 만든다. 조회가 한두 번 실패해도 30초를 넘기지 않을 만큼 짧은 간격을 쓴다.
+- 조회가 일시적으로 실패하면 다음 주기에 다시 부른다.
+
+| 받은 상태 | 클라이언트가 할 일 |
+|---|---|
+| `QUEUED`, `ALLOCATING` | 계속 폴링한다. `ALLOCATING`에서 `QUEUED`로 돌아가는 것은 정상이다 (빈 서버가 없어서 대기열로 되돌아감) |
+| `MATCHED` | 폴링을 멈추고 `assignment.host:port`로 접속한다. `routing_token`이 비어 있지 않으면 Quilkin 모드이므로 모든 UDP 패킷 끝에 붙인다 |
+| `FAILED` | 폴링을 멈추고 `failure_reason`을 기록한다. 참가 버튼을 다시 켠다 |
+| `EXPIRED` | 폴링을 멈추고 참가 버튼을 다시 켠다. 다시 참가하면 새 티켓이 생긴다 |
+| `CANCELLED` | 폴링을 멈춘다 |
+| `NOT_FOUND` (404) | 보관 기간이 지나 지워졌거나 매치메이커가 다시 시작된 경우다 (지금은 메모리에만 저장). 폴링을 멈추고 참가 버튼을 다시 켠다 |
+
+### 3. 취소
+
+1. 취소 버튼을 누르는 즉시 비활성화하고 `CancelTicket`을 부른다.
+2. 취소는 멱등하다. 응답이 오지 않으면 1s, 2s, 4s 간격으로 같은 요청을 다시 보낸다. 첫 요청이 이미 처리됐어도 재시도는 성공한다.
+3. 결과에 따라 처리한다.
+
+| 결과 | 클라이언트가 할 일 |
+|---|---|
+| 성공 | 폴링을 멈추고 참가 버튼을 다시 켠다 |
+| `FAILED_PRECONDITION` (400) | 이미 서버 할당이 시작됐거나 끝난 티켓이다. 취소를 포기하고 폴링을 계속해 결과를 따른다. 다시 `QUEUED`로 돌아오면 취소를 다시 시도할 수 있다 |
+| `NOT_FOUND` (404) | 이미 정리된 티켓이다. 취소된 것으로 본다 |
 
 ## 코드 생성
 
