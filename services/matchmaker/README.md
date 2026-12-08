@@ -30,7 +30,7 @@ go test ./...
 ```
 
 - 매칭 엔진, 티켓 서비스, Agones 응답 해석, 설정 검증, gRPC API(메모리 연결 `bufconn`)를 확인한다.
-- 동시성 테스트(같은 플레이어 동시 요청, 취소와 할당 시작 경합)도 들어 있다. 경합 탐지기(`go test -race`)는 cgo가 필요해서 Linux CI에서 돌린다.
+- 동시성 테스트(같은 플레이어 동시 요청, 취소와 할당 시작 경합)도 들어 있다. 경합 탐지기(`go test -race`)는 cgo가 필요해서 Linux CI([ci.yml](../../.github/workflows/ci.yml))에서 돌린다.
 
 ## 설정
 

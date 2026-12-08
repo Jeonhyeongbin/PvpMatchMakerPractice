@@ -30,6 +30,7 @@ Lyra Starter Game과 Unreal Engine 파일은 EULA 때문에 올리지 않는다.
 ## 저장소 구성
 
 ```
+.github/workflows/ci.yml       CI: gofmt, build, vet, go test -race, buf lint·breaking, gen/ 최신 여부
 go.mod                         Go 모듈 하나 (서비스·게이트웨이·도구 공용)
 proto/matchmaking/v1/          gRPC 계약. buf로 lint·생성
 gen/                           생성 코드와 OpenAPI 문서 (직접 고치지 않음, buf generate로 다시 만듦)
@@ -75,7 +76,8 @@ buf lint && buf generate
 ```
 
 - 기본 설정은 Kubernetes 없이 가짜 할당기(`127.0.0.1:7777`)로 뜬다. gRPC 9090, HTTP(`/healthz`, `/metrics`) 8081.
-- Windows에는 cgo용 gcc가 없어서 `go test -race`는 WSL에서 돌린다.
+- Windows에는 cgo용 gcc가 없어서 `go test -race`는 CI(Linux)가 돌린다. 로컬에서 보려면 WSL에서 돌린다.
+- CI는 proto를 고치고 `buf generate`를 잊으면 실패한다. proto를 바꿨으면 `gen/`도 함께 커밋한다.
 
 ## 현재 위치
 
@@ -86,3 +88,5 @@ buf lint && buf generate
 - M1(UE 연동)은 엔진 소스 빌드 중.
 - Open Match 2 도입 0, 1단계 완료: 대기열을 `Pool` 인터페이스로, 게임 모드 설정을 `GameModes`로, 매칭 규칙을 순수 함수 `FIFOMatch`로 분리했다. 다음 후보는 M2 게이트웨이, 또는 OM2 2단계(om-core 로컬 실행, Docker 필요). 단계는 로드맵의 "Open Match 2 도입" 절을 따른다.
 - 하트비트 만료 추가: `GetTicket` 조회가 하트비트다. `idleTimeout`(기본 30s) 동안 조회가 없으면 대기 티켓을 `Expired`로 정리한다. 인증이 생기면 티켓 주인의 조회만 하트비트로 셀지 정한다.
+- 할당 호출에 `allocationTimeout`(기본 10s)을 걸었고, `FAILED` 판정은 진짜 할당 오류만 센다(`maxAllocationErrors`). 빈 서버 없음과 종료 중 끊김은 세지 않는다.
+- CI(GitHub Actions) 추가. 다음 작업은 M2 API 게이트웨이.

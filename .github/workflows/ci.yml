@@ -1,0 +1,82 @@
+# main에 푸시하거나 PR을 열 때마다 Go 코드와 proto 계약을 검사한다.
+# 비밀 값을 쓰지 않으므로 secrets 설정이 필요 없다.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# 같은 브랜치에 새 커밋이 오면 이전 실행은 취소한다.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # buf.gen.yaml 주석과 같은 버전으로 고정한다.
+  BUF: github.com/bufbuild/buf/cmd/buf@v1.76.0
+
+jobs:
+  go:
+    name: Go 빌드·검사·테스트
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt -w 가 필요한 파일:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: 빌드
+        run: go build ./...
+
+      - name: vet
+        run: go vet ./...
+
+      # Windows 개발 PC에는 cgo용 gcc가 없어서 경합 탐지기는 여기서 돌린다.
+      - name: 테스트 (경합 탐지)
+        run: go test -race -count=1 ./...
+
+  proto:
+    name: proto 검사와 생성 코드 확인
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # buf v1.76.0은 Go 1.26.7 이상이 필요해서 go.mod(1.26.2) 대신 1.26의 최신 패치를 쓴다.
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+
+      - name: buf lint
+        run: go run "$BUF" lint
+
+      # PR이 대상 브랜치의 계약을 깨뜨리지 않는지 확인한다 (필드 번호 변경, 삭제 등).
+      - name: buf breaking
+        if: github.event_name == 'pull_request'
+        run: go run "$BUF" breaking --against "https://github.com/${{ github.repository }}.git#branch=${{ github.base_ref }}"
+
+      # proto만 고치고 buf generate를 잊으면 gen/이 어긋난다.
+      - name: 생성 코드가 proto와 맞는지
+        run: |
+          go run "$BUF" generate
+          # 바뀐 파일과 새로 생긴 파일을 모두 잡는다.
+          if [ -n "$(git status --porcelain -- gen/)" ]; then
+            git status --short -- gen/
+            git diff -- gen/
+            echo "gen/이 proto와 다릅니다. buf generate를 다시 돌려 커밋하세요."
+            exit 1
+          fi

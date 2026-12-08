@@ -574,7 +574,7 @@ li{margin-bottom:6px}
         <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 잘못된 설정 일곱 가지</td></tr>
       </tbody>
     </table>
-    <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 Linux CI에서 돌릴 예정이다.</p>
+    <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 GitHub Actions의 Linux CI(<code>.github/workflows/ci.yml</code>)에서 돌린다.</p>
   </div>
 </section>
 

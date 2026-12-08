@@ -1,5 +1,7 @@
 # Lyra on Agones
 
+[![CI](https://github.com/Jeonhyeongbin/PvpMatchMakerPractice/actions/workflows/ci.yml/badge.svg)](https://github.com/Jeonhyeongbin/PvpMatchMakerPractice/actions/workflows/ci.yml)
+
 UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴리오.
 백엔드는 모두 **Go**로 작성한다. 클라이언트는 API 게이트웨이(HTTP/JSON)로 매칭을 요청하고, 서비스끼리는 **gRPC**로 통신하며, 데디서버 트래픽은 **Quilkin** 프록시를 거친다.
 
@@ -28,6 +30,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 
 ```
 .
+├─ .github/         CI (GitHub Actions): gofmt, vet, go test -race, buf lint·breaking, 생성 코드 확인
 ├─ go.mod           Go 모듈 하나로 서비스·게이트웨이·도구를 관리
 ├─ buf.yaml         proto lint·호환성 검사, buf.gen.yaml은 코드 생성 설정
 ├─ proto/           Protobuf 계약 (현재 matchmaking.v1)
@@ -54,7 +57,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | ⬜ |
 | M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
 | M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |
-| M8 | CI/CD, 관리자 API와 웹, Terraform | ⬜ |
+| M8 | CI/CD, 관리자 API와 웹, Terraform | 🔄 CI(테스트, proto 검사) 완료 |
 | M9 | 멀티 리전 (클러스터 두 개, 리전 인지 매칭, 리전 장애 격리) | ⬜ |
 | M10 | 부하·장애 테스트, 시연 영상, UE 없는 데모 | ⬜ |
 
