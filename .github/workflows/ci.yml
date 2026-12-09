@@ -47,7 +47,7 @@ jobs:
 
       # Windows 개발 PC에는 cgo용 gcc가 없어서 경합 탐지기는 여기서 돌린다.
       - name: 테스트 (경합 탐지)
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -v ./...
 
   proto:
     name: proto 검사와 생성 코드 확인
