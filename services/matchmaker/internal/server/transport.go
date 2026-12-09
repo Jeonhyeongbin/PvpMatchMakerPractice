@@ -18,7 +18,8 @@ import (
 // NewGRPCServer는 매칭 서비스, gRPC 헬스 체크, 리플렉션(grpcurl용)을 등록한 서버를 만든다.
 // 돌려주는 health 서버로 종료 직전에 NOT_SERVING을 알릴 수 있다.
 func NewGRPCServer(svc *matchmaking.Service, log *slog.Logger) (*grpc.Server, *health.Server) {
-	s := grpc.NewServer(grpc.ChainUnaryInterceptor(recoverUnary(log)))
+	// 바깥부터: 로그 → 패닉 복구 → 핸들러. 패닉도 Internal로 바뀐 뒤 로그에 남는다.
+	s := grpc.NewServer(grpc.ChainUnaryInterceptor(logUnary(log), recoverUnary(log)))
 	matchmakingv1.RegisterMatchmakingServiceServer(s, New(svc))
 
 	hs := health.NewServer()

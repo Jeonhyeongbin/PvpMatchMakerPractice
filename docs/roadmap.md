@@ -43,11 +43,11 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 |---|---|
 | `proto/` 계약 정의 | `matchmaking.v1`, `session.v1`, `admin.v1`. `buf lint`, `buf breaking`을 CI에서 실행 |
 | 매치메이커를 Go gRPC 서비스로 재작성 | `grpc-go`로 구현. 티켓 상태 전이, 큐 규칙, 할당 실패 처리는 v0 설계를 그대로 옮기고, 테스트 32개를 테이블 테스트로 이전. Agones 할당은 `client-go`. 헬스 체크는 gRPC Health Checking Protocol |
-| Go API 게이트웨이 | `grpc-gateway`로 HTTP/JSON 라우트 생성, OpenAPI 문서와 Swagger UI 제공, 요청 ID 전파, 플레이어 JWT 검증 |
+| Go API 게이트웨이 | `grpc-gateway`로 HTTP/JSON 라우트 생성, OpenAPI 문서와 Swagger UI 제공, 요청 ID 전파 ✅. 플레이어 JWT 검증은 개발용 인증과 함께 |
 | 개발용 인증 | 게이트웨이가 검증할 플레이어 토큰 발급(개발용 로그인). 매칭 API는 토큰의 플레이어 ID만 신뢰 |
 | UE 클라이언트 전환 | 매칭 플러그인이 게이트웨이의 HTTP/JSON API를 호출 |
 
-저장소 루트에 Go 모듈 하나를 두고 `services/`, `gateway/`, `proto/`로 나눈다. (계약과 Go 매치메이커는 완료, C# `matchmaker/`는 제거)
+저장소 루트에 Go 모듈 하나를 두고 `services/`, `gateway/`, `proto/`로 나눈다. (계약, Go 매치메이커, `gateway/`는 완료, C# `matchmaker/`는 제거)
 
 ### M3. 분산 시스템 신뢰성
 

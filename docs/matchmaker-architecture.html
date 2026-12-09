@@ -222,7 +222,7 @@ li{margin-bottom:6px}
           <text class="lbc" x="947" y="474" text-anchor="middle">할당</text>
         </svg>
       </div>
-      <figcaption>엔진도 할당 결과, 소요 시간, 큐 크기를 metrics.Metrics에 기록한다(그림에서는 선을 생략). 점선 상자는 서비스 바깥이고, API 게이트웨이는 다음 작업이다. 같은 프로세스가 9090 포트에 gRPC(헬스 체크, 리플렉션 포함)를, 8081 포트에 /healthz와 /metrics를 연다.</figcaption>
+      <figcaption>엔진도 할당 결과, 소요 시간, 큐 크기를 metrics.Metrics에 기록한다(그림에서는 선을 생략). 점선 상자는 서비스 바깥이다. API 게이트웨이는 <code>gateway/</code>에 있고, 요청 ID를 gRPC 메타데이터 <code>x-request-id</code>로 넘겨 매치메이커 호출 로그에도 남는다. 같은 프로세스가 9090 포트에 gRPC(헬스 체크, 리플렉션 포함)를, 8081 포트에 /healthz와 /metrics를 연다.</figcaption>
     </figure>
   </div>
 </section>
@@ -521,10 +521,11 @@ li{margin-bottom:6px}
       "host": "proxy.local",
       "port": 7777,
       "routingToken": "OY82HwPGbs1U4y+6i9+N2w=="
-    }
+    },
+    "failureReason": ""
   }
 }</code></pre></div>
-        <p class="foot" style="margin-top:8px">proto JSON 매핑 규칙에 따른 모양이다. 게이트웨이를 만든 뒤 실제 응답으로 바꾼다. 클라이언트는 이 토큰을 모든 UDP 패킷 끝에 붙인다.</p>
+        <p class="foot" style="margin-top:8px">실제 게이트웨이 응답과 같은 모양이다. 필드 이름은 camelCase, 상태는 enum 이름이고, 비어 있는 필드(<code>failureReason</code>, 대기 중인 티켓의 <code>assignment: null</code>)도 함께 온다. 클라이언트는 이 토큰을 모든 UDP 패킷 끝에 붙인다.</p>
       </div>
     </div>
   </div>

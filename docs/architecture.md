@@ -6,7 +6,7 @@
 [Lyra 클라이언트 (UE5)]
    │ ① HTTP/JSON: 티켓 생성 → 폴링 → {host, port, routingToken}
    ▼
-[API 게이트웨이 (Go, 예정)] ── gRPC ──▶
+[API 게이트웨이 (Go)] ── gRPC ──▶
 [매치메이커 (Go, gRPC)] ──② GameServerAllocation(+라벨, 어노테이션)──▶ [Agones]
    │                                                                    │
    │ ③ UDP: UE 넷코드 패킷 끝에 토큰을 붙여 전송                           ▼
@@ -19,7 +19,7 @@
 
 | 구성 요소 | 위치 | 책임 |
 |---|---|---|
-| API 게이트웨이 | `gateway/` (예정) | 클라이언트 HTTP/JSON 요청을 gRPC로 변환, 인증, OpenAPI 문서 |
+| API 게이트웨이 | `gateway/` | 클라이언트 HTTP/JSON 요청을 gRPC로 변환, 요청 ID 전파, OpenAPI 문서와 Swagger UI. 인증은 M2 다음 작업 |
 | 매치메이커 | `services/matchmaker/` | 티켓 큐, 매치 구성, Agones 할당 요청, 플레이어별 라우팅 토큰 발급. API 계약은 `proto/matchmaking/v1` |
 | LyraMatchmaking | `unreal/Plugins/LyraMatchmaking` | 클라이언트에서 매치메이커 호출, 배정된 주소로 `ClientTravel`, 패킷에 토큰 추가 |
 | LyraAgones | `unreal/Plugins/LyraAgones` | 서버 생명주기(Ready, Health, Shutdown), 매칭된 플레이어만 접속 허용 |

@@ -34,6 +34,10 @@ Lyra Starter Game과 Unreal Engine 파일은 EULA 때문에 올리지 않는다.
 go.mod                         Go 모듈 하나 (서비스·게이트웨이·도구 공용)
 proto/matchmaking/v1/          gRPC 계약. buf로 lint·생성
 gen/                           생성 코드와 OpenAPI 문서 (직접 고치지 않음, buf generate로 다시 만듦)
+                               예외: gen/openapi/embed.go만 손으로 쓴 파일 (문서를 바이너리에 넣는 go:embed)
+gateway/                       API 게이트웨이: HTTP/JSON → 매치메이커 gRPC
+  cmd/gateway/                 진입점: 플래그, gRPC 연결, HTTP 서버, 정상 종료
+  internal/gateway/            생성된 라우트 연결, 요청 ID·접근 로그·시간 제한, /docs, /readyz
 services/matchmaker/           Go 매치메이커
   cmd/matchmaker/              진입점: 설정, 구현 선택과 연결, 서버 시작, 정상 종료
   internal/matchmaking/        티켓, Store, GameModes, Pool, Engine, Service
@@ -84,9 +88,10 @@ buf lint && buf generate
 진행할 때마다 이 목록을 갱신한다.
 
 - M0 완료. C# v0는 `v0-csharp` 태그에만 남아 있다.
-- M2 진행 중: proto 계약과 Go 매치메이커 완료. API 게이트웨이와 개발용 인증이 남았다.
+- M2 진행 중: proto 계약, Go 매치메이커, API 게이트웨이 완료. 개발용 인증(JWT)이 남았다.
 - M1(UE 연동)은 엔진 소스 빌드 중.
 - Open Match 2 도입 0, 1단계 완료: 대기열을 `Pool` 인터페이스로, 게임 모드 설정을 `GameModes`로, 매칭 규칙을 순수 함수 `FIFOMatch`로 분리했다. 다음 후보는 M2 게이트웨이, 또는 OM2 2단계(om-core 로컬 실행, Docker 필요). 단계는 로드맵의 "Open Match 2 도입" 절을 따른다.
 - 하트비트 만료 추가: `GetTicket` 조회가 하트비트다. `idleTimeout`(기본 30s) 동안 조회가 없으면 대기 티켓을 `Expired`로 정리한다. 인증이 생기면 티켓 주인의 조회만 하트비트로 셀지 정한다.
 - 할당 호출에 `allocationTimeout`(기본 10s)을 걸었고, `FAILED` 판정은 진짜 할당 오류만 센다(`maxAllocationErrors`). 빈 서버 없음과 종료 중 끊김은 세지 않는다.
-- CI(GitHub Actions) 추가. 다음 작업은 M2 API 게이트웨이.
+- CI(GitHub Actions) 추가.
+- API 게이트웨이 추가: 생성된 grpc-gateway 라우트, 요청 ID(`X-Request-Id` → 메타데이터 `x-request-id`) 전파, 요청별 시간 제한(504), `/docs`(Swagger UI), `/readyz`. 게이트웨이는 매치메이커 `internal`을 import할 수 없어서 생성된 gRPC 인터페이스로만 테스트한다. 다음 작업은 M2 개발용 인증.

@@ -35,6 +35,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 ├─ buf.yaml         proto lint·호환성 검사, buf.gen.yaml은 코드 생성 설정
 ├─ proto/           Protobuf 계약 (현재 matchmaking.v1)
 ├─ gen/             proto에서 생성한 Go 코드와 OpenAPI 문서 (직접 고치지 않음)
+├─ gateway/        API 게이트웨이 (Go): HTTP/JSON → gRPC, OpenAPI 문서와 Swagger UI, 요청 ID
 ├─ services/
 │  └─ matchmaker/   매치메이커 (Go, gRPC)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
@@ -43,7 +44,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 └─ docs/            아키텍처, 로드맵
 ```
 
-앞으로 `services/`에 세션 서비스와 관리자 API, `gateway/`에 API 게이트웨이, `tools/`에 웹훅 오토스케일러와 부하 생성기가 들어온다.
+앞으로 `services/`에 세션 서비스와 관리자 API, `tools/`에 웹훅 오토스케일러와 부하 생성기가 들어온다.
 
 ## 진행 상황
 
@@ -51,7 +52,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 |---|---|---|
 | M0 | 매치메이커 v0 (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅). C#으로 만들었고 `v0-csharp` 태그에 보존 | ✅ 완료 |
 | M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | 🔄 엔진 빌드 중 |
-| M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약과 Go 매치메이커 완료, 게이트웨이 남음 |
+| M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
 | M3 | Redis 상태 저장, 리더 선출, 멱등 키, 재시도와 회로 차단기, 장애 테스트 | ⬜ |
 | M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
 | M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | ⬜ |
@@ -61,7 +62,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M9 | 멀티 리전 (클러스터 두 개, 리전 인지 매칭, 리전 장애 격리) | ⬜ |
 | M10 | 부하·장애 테스트, 시연 영상, UE 없는 데모 | ⬜ |
 
-## 빠른 시작 (매치메이커)
+## 빠른 시작 (매치메이커와 게이트웨이)
 
 ```powershell
 go test ./...
@@ -69,8 +70,12 @@ go test ./...
 ```powershell
 go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/matchmaker.yaml
 ```
+```powershell
+go run ./gateway/cmd/gateway
+```
 
-gRPC API와 설정은 [services/matchmaker/README.md](services/matchmaker/README.md), UE 플러그인 적용 방법은 [unreal/README.md](unreal/README.md)를 참고.
+브라우저에서 `http://127.0.0.1:8080/docs`를 열면 Swagger UI로 API를 바로 호출해 볼 수 있다.
+gRPC API와 설정은 [services/matchmaker/README.md](services/matchmaker/README.md), HTTP API는 [gateway/README.md](gateway/README.md), UE 플러그인 적용 방법은 [unreal/README.md](unreal/README.md)를 참고.
 
 ## 라이선스와 Lyra
 

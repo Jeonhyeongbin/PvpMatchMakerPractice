@@ -4,7 +4,8 @@
 M0에서 C#으로 검증한 설계(`v0-csharp` 태그)를 Go로 옮겼다.
 
 - API 계약: [proto/matchmaking/v1/matchmaking.proto](../../proto/matchmaking/v1/matchmaking.proto)
-- 클라이언트(UE)는 이 서비스를 직접 부르지 않고 API 게이트웨이의 HTTP/JSON 라우트를 쓴다 (M2 다음 작업).
+- 클라이언트(UE)는 이 서비스를 직접 부르지 않고 [API 게이트웨이](../../gateway/README.md)의 HTTP/JSON 라우트를 쓴다.
+- 게이트웨이가 gRPC 메타데이터 `x-request-id`로 넘긴 요청 ID를 호출 로그(`grpc call`)에 남긴다. GetTicket 폴링 성공은 Debug로 남긴다.
 
 ## 실행
 
@@ -72,7 +73,7 @@ services/matchmaker/
 
 ## 클라이언트 연동 흐름
 
-UE 클라이언트(M1 `LyraMatchmaking` 플러그인)가 따를 순서다. HTTP 경로는 M2 API 게이트웨이가 생긴 뒤의 것이고, 그 전에는 같은 이름의 gRPC 메서드를 부른다.
+UE 클라이언트(M1 `LyraMatchmaking` 플러그인)가 따를 순서다. 클라이언트는 [게이트웨이](../../gateway/README.md)의 HTTP 경로를 부르고, 게이트웨이가 같은 이름의 gRPC 메서드로 바꾼다.
 
 | 하는 일 | HTTP (게이트웨이) | gRPC |
 |---|---|---|
