@@ -48,7 +48,8 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config, log *slog.Logger) error {
-	// 클러스터 안 서비스끼리의 호출이라 지금은 평문이다. mTLS는 M9(멀티 클러스터)에서 붙인다.
+	// 매치메이커는 같은 클러스터 안에만 있고 외부에 노출하지 않으므로 평문 gRPC로 부른다.
+	// 클러스터 안의 다른 Pod까지 막아야 하면 NetworkPolicy나 서비스 메시의 mTLS를 붙인다.
 	// grpc.NewClient는 바로 연결하지 않고, 첫 호출 때 연결한다. 매치메이커가 늦게 떠도 게이트웨이는 먼저 뜰 수 있다.
 	conn, err := grpc.NewClient(cfg.matchmaker, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

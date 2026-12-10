@@ -19,6 +19,7 @@ DerivedDataCache/
 .vs/
 .idea/
 .vscode/
+__debug_bin*
 *.swp
 .DS_Store
 Thumbs.db
