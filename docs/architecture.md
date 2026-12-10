@@ -2,18 +2,31 @@
 
 ## 전체 구성
 
-```
-[Lyra 클라이언트 (UE5)]
-   │ ① HTTP/JSON: 티켓 생성 → 폴링 → {host, port, routingToken}
-   ▼
-[API 게이트웨이 (Go)] ── gRPC ──▶
-[매치메이커 (Go, gRPC)] ──② GameServerAllocation(+라벨, 어노테이션)──▶ [Agones]
-   │                                                                    │
-   │ ③ UDP: UE 넷코드 패킷 끝에 토큰을 붙여 전송                           ▼
-[Quilkin 프록시] ──④ 토큰 제거 후 라우팅──▶ [Lyra 데디서버 Pod들 (Linux, Agones SDK)]
+```mermaid
+flowchart TB
+  C["Lyra 클라이언트 (UE5)<br/>LyraMatchmaking"]
+  GW["API 게이트웨이 (Go)"]
+  MM["매치메이커 (Go)"]
+  AG["Agones<br/>Fleet · GameServer"]
+  Q["Quilkin 프록시"]
+  DS["Lyra 데디서버 Pod들<br/>LyraAgones"]
+  P["Prometheus + Grafana"]
 
-[Prometheus + Grafana] ◀── 매치메이커 / Agones / Quilkin 지표
+  C -->|"① HTTP/JSON: 티켓 생성 · 폴링"| GW
+  GW -->|gRPC| MM
+  MM -->|"② GameServerAllocation<br/>라벨 · 어노테이션"| AG
+  AG -->|"Ready → Allocated"| DS
+  AG -.->|"토큰 어노테이션"| Q
+  C ==>|"③ UDP 게임 패킷 + 토큰"| Q
+  Q ==>|"④ 토큰 떼고 전달"| DS
+  MM & AG & Q -.->|지표| P
 ```
+
+- ①: 클라이언트는 티켓을 만든 뒤 폴링하다가 `MATCHED`가 되면 접속 정보(`host`, `port`, `routingToken`)를 받는다.
+- ③④: 게임 패킷은 매치메이커를 거치지 않는다. 클라이언트가 Quilkin으로 보내고, Quilkin이 토큰을 보고 해당 데디서버로 넘긴다.
+- 점선은 데이터 경로가 아닌 설정·관측 경로다. Quilkin은 Agones의 GameServer 어노테이션에서 토큰과 서버 주소의 매핑을 받는다.
+
+매치메이커 내부 구조와 요청 흐름은 [매치메이커 README](../services/matchmaker/README.md#구조-그림)에 요약 그림이 있고, 더 자세한 설명은 [matchmaker-architecture.html](matchmaker-architecture.html)에 있다(내려받아 브라우저로 연다).
 
 ## 구성 요소별 책임
 
