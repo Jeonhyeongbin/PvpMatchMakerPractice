@@ -28,6 +28,82 @@ func TestStoreKeepsFinishedTicketButAllowsNewOne(t *testing.T) {
 	}
 }
 
+func TestStoreTransition(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	later := start.Add(time.Second)
+
+	tests := []struct {
+		name        string
+		allocating  bool // true면 먼저 할당을 시작해 둔다
+		repeat      bool // true면 같은 전이를 한 번 먼저 해 둔다
+		id          string
+		wantOK      bool
+		wantCurrent Status
+	}{
+		{name: "대기 중 티켓 취소", id: "t1", wantOK: true, wantCurrent: StatusCancelled},
+		{name: "이미 취소된 티켓을 다시 취소", repeat: true, id: "t1", wantOK: false, wantCurrent: StatusCancelled},
+		{name: "할당 중 티켓 취소", allocating: true, id: "t1", wantOK: false, wantCurrent: StatusAllocating},
+		{name: "없는 티켓", id: "missing", wantOK: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewStore()
+			tk := NewTicket("t1", "kim", testMode, start)
+			s.TryAdd(tk)
+			if tt.allocating {
+				s.Transition("t1", StatusQueued, StatusAllocating, start)
+			}
+			if tt.repeat {
+				s.Transition("t1", StatusQueued, StatusCancelled, start)
+			}
+
+			ok, current := s.Transition(tt.id, StatusQueued, StatusCancelled, later)
+			if ok != tt.wantOK {
+				t.Errorf("ok = %v, want %v", ok, tt.wantOK)
+			}
+			if tt.id == "missing" {
+				return // 없는 티켓의 상태 값에는 의미가 없다.
+			}
+			if current != tt.wantCurrent {
+				t.Errorf("current = %s, want %s", current, tt.wantCurrent)
+			}
+			if got := tk.Status(); got != tt.wantCurrent {
+				t.Errorf("stored status = %s, want %s", got, tt.wantCurrent)
+			}
+		})
+	}
+}
+
+func TestStoreTransitionRecordsCompletionTimeOnlyForFinishedStates(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := NewStore()
+	tk := NewTicket("t1", "kim", testMode, start)
+	s.TryAdd(tk)
+
+	s.Transition("t1", StatusQueued, StatusAllocating, start.Add(time.Second))
+	if _, done := tk.CompletedAt(); done {
+		t.Error("Allocating is active; completedAt should stay empty")
+	}
+	s.Transition("t1", StatusAllocating, StatusQueued, start.Add(2*time.Second))
+	s.Transition("t1", StatusQueued, StatusExpired, start.Add(3*time.Second))
+	if at, done := tk.CompletedAt(); !done || !at.Equal(start.Add(3*time.Second)) {
+		t.Errorf("completedAt = %v (done = %v), want %v", at, done, start.Add(3*time.Second))
+	}
+}
+
+func TestStoreTouchUpdatesLastSeen(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := NewStore()
+	tk := NewTicket("t1", "kim", testMode, start)
+	s.TryAdd(tk)
+
+	s.Touch("t1", start.Add(5*time.Second))
+	if got := tk.LastSeen(); !got.Equal(start.Add(5 * time.Second)) {
+		t.Errorf("lastSeen = %v, want %v", got, start.Add(5*time.Second))
+	}
+	s.Touch("missing", start) // 없는 티켓은 무시한다 (패닉 없이).
+}
+
 func TestStorePurgeRemovesFromBothMapsButKeepsNewerTicket(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s := NewStore()

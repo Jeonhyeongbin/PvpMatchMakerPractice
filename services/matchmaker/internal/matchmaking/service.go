@@ -63,7 +63,7 @@ func (s *Service) Get(ticketID string) (*Ticket, error) {
 	if !ok {
 		return nil, ErrTicketNotFound
 	}
-	t.Touch(s.clock.Now())
+	s.store.Touch(t.ID, s.clock.Now())
 	return t, nil
 }
 
@@ -75,8 +75,10 @@ func (s *Service) Cancel(ticketID string) error {
 	if !ok {
 		return ErrTicketNotFound
 	}
-	if !t.TryCancel(s.clock.Now()) {
-		if t.Status() == StatusCancelled {
+	// 실패했을 때 t.Status()를 다시 묻지 않고 Transition이 돌려준 지금 상태를 본다.
+	// Redis 구현에서는 t가 Get 시점의 사본이라 그 뒤의 변화를 모르기 때문이다.
+	if ok, current := s.store.Transition(t.ID, StatusQueued, StatusCancelled, s.clock.Now()); !ok {
+		if current == StatusCancelled {
 			// 앞선 요청이 이미 취소했다. 대기열 정리와 지표 기록은 그 요청이 한 번만 했다.
 			return nil
 		}

@@ -47,6 +47,24 @@ func (s *Store) Get(id string) (*Ticket, bool) {
 	return t, ok
 }
 
+// Touch는 티켓의 하트비트(마지막 조회 시각)를 기록한다. 티켓이 없으면 아무것도 하지 않는다.
+func (s *Store) Touch(id string, now time.Time) {
+	if t, ok := s.Get(id); ok {
+		t.Touch(now)
+	}
+}
+
+// Transition은 티켓 상태가 from일 때만 to로 바꾸고, 성공 여부와 지금 상태를 돌려준다.
+// 티켓을 받아 간 쪽이 직접 바꾸지 않고 이 메서드를 거치게 해서, Redis 구현으로 바꿔 끼울 수 있게 한다.
+// 티켓이 없으면 false와 0값(StatusQueued)을 돌려준다. 이때 상태 값에는 의미가 없다.
+func (s *Store) Transition(id string, from, to Status, now time.Time) (bool, Status) {
+	t, ok := s.Get(id)
+	if !ok {
+		return false, 0
+	}
+	return t.tryTransition(from, to, now)
+}
+
 func (s *Store) Len() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

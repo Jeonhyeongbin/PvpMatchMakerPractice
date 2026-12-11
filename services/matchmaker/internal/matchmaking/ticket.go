@@ -202,6 +202,22 @@ func (t *Ticket) Snapshot() Snapshot {
 	return s
 }
 
+// tryTransition은 상태가 from일 때만 to로 바꾼다. 성공 여부와 지금 상태를 돌려준다.
+// 실패하면 바꾸지 않은 지금 상태를 돌려주므로, 부른 쪽이 "이미 그 상태였는지"를 알 수 있다.
+// Store.Transition이 쓴다. Redis 구현에서는 같은 일을 Lua 스크립트가 한다.
+func (t *Ticket) tryTransition(from, to Status, now time.Time) (bool, Status) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.status != from {
+		return false, t.status
+	}
+	t.status = to
+	if !to.Active() { // Cancelled, Expired처럼 끝난 상태로 가면 끝난 시각을 기록한다.
+		t.completedAt = now
+	}
+	return true, to
+}
+
 func (t *Ticket) tryCompleteFromQueued(to Status, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
