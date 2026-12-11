@@ -71,14 +71,16 @@ func TestZeroIdleTimeoutDisablesHeartbeat(t *testing.T) {
 
 func TestTouchIgnoresFinishedTicket(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := NewStore()
 	tk := NewTicket("t1", "p1", testMode, start)
-	tk.TryCancel(start.Add(time.Second))
+	s.TryAdd(tk)
+	s.Transition("t1", StatusQueued, StatusCancelled, start.Add(time.Second))
 
-	tk.Touch(start.Add(5 * time.Second))
+	s.Touch("t1", start.Add(5*time.Second))
 	if got := tk.LastSeen(); !got.Equal(start) {
 		t.Errorf("LastSeen = %v, want %v (finished tickets do not record heartbeats)", got, start)
 	}
-	if tk.TryExpireIfIdle(start.Add(time.Hour), start.Add(time.Hour)) {
-		t.Error("TryExpireIfIdle succeeded on a cancelled ticket")
+	if s.ExpireIfIdle("t1", start.Add(time.Hour), start.Add(time.Hour)) {
+		t.Error("ExpireIfIdle succeeded on a cancelled ticket")
 	}
 }

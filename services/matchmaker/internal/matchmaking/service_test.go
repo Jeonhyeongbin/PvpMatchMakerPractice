@@ -97,7 +97,8 @@ func TestTicketCancelledWhileTakenFromQueueIsDroppedFromMatch(t *testing.T) {
 	a, b, c := h.enqueue("a"), h.enqueue("b"), h.enqueue("c")
 
 	// 큐에서 빠진 뒤 할당 직전에 취소되는 경합을 흉내낸다.
-	if !c.TryCancel(h.clock.Now()) {
+	// 대기열에는 그대로 두고 상태만 바꿔서, 엔진이 꺼낸 뒤에야 취소를 알게 한다.
+	if ok, _ := h.store.Transition(c.ID, StatusQueued, StatusCancelled, h.clock.Now()); !ok {
 		t.Fatal("cancel should succeed while queued")
 	}
 
@@ -139,8 +140,9 @@ func TestCancelAndBeginAllocationRaceHasOneWinner(t *testing.T) {
 		tk := h.enqueue(fmt.Sprintf("p%d", i))
 		var cancelled, allocating bool
 		var wg sync.WaitGroup
-		wg.Go(func() { cancelled = tk.TryCancel(h.clock.Now()) })
-		wg.Go(func() { allocating = tk.TryBeginAllocation() })
+		now := h.clock.Now()
+		wg.Go(func() { cancelled, _ = h.store.Transition(tk.ID, StatusQueued, StatusCancelled, now) })
+		wg.Go(func() { allocating, _ = h.store.Transition(tk.ID, StatusQueued, StatusAllocating, now) })
 		wg.Wait()
 
 		if cancelled == allocating {

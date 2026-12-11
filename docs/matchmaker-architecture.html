@@ -241,7 +241,7 @@ li{margin-bottom:6px}
 <section class="band" id="states">
   <div class="wrap">
     <h2>티켓은 여섯 상태 중 하나이고, 전이는 원자적이다</h2>
-    <p>상태는 <code>Ticket</code>의 <code>Try*</code> 메서드로만 바뀐다. 각 메서드는 티켓의 <code>sync.Mutex</code> 안에서 "지금 상태가 X일 때만 Y로"를 확인하므로, 두 고루틴이 같은 티켓을 동시에 바꾸려 해도 하나만 성공한다.</p>
+    <p>상태는 <code>Store</code>의 메서드(<code>Transition</code>, <code>Assign</code>, <code>ExpireIfIdle</code>)로만 바뀐다. 서비스와 엔진은 받아 온 티켓을 읽기만 한다. 메모리 Store는 티켓의 <code>sync.Mutex</code> 안에서 "지금 상태가 X일 때만 Y로"를 확인하므로, 두 고루틴이 같은 티켓을 동시에 바꾸려 해도 하나만 성공한다. Redis 구현에서는 Lua 스크립트가 같은 확인을 한다.</p>
     <figure style="margin:0">
       <div class="diagram">
         <svg class="mid" viewBox="0 0 1080 320" role="img" aria-label="Queued에서 할당 시작 시 Allocating, 할당 성공이면 Matched, 할당에 실패하면 이유와 상관없이 다시 Queued로 돌아가고, Queued에서 CancelTicket이면 Cancelled, 시간 초과면 Expired">
@@ -272,23 +272,29 @@ li{margin-bottom:6px}
     </figure>
     <div class="cols" style="margin-top:22px">
       <table class="stack">
-        <thead><tr><th>전이</th><th>메서드</th><th>누가 호출하나</th></tr></thead>
+        <thead><tr><th>전이</th><th>Store 메서드</th><th>누가 호출하나</th></tr></thead>
         <tbody>
-          <tr><td class="nw">Queued → Allocating</td><td><code>TryBeginAllocation</code></td><td>엔진 (큐에서 꺼낸 직후)</td></tr>
-          <tr><td class="nw">Allocating → Matched</td><td><code>TryAssign</code></td><td>엔진 (할당 성공)</td></tr>
-          <tr><td class="nw">Allocating → Queued</td><td><code>TryReturnToQueue</code></td><td>엔진 (할당 실패: 용량 부족, 오류, 시간 초과)</td></tr>
-          <tr><td class="nw">Queued → Cancelled</td><td><code>TryCancel</code></td><td>Service (CancelTicket)</td></tr>
-          <tr><td class="nw">Queued → Expired</td><td><code>TryExpire</code></td><td>엔진 (대기 120초 초과)</td></tr>
+          <tr><td class="nw">Queued → Allocating</td><td><code>Transition</code></td><td>엔진 (큐에서 꺼낸 직후)</td></tr>
+          <tr><td class="nw">Allocating → Matched</td><td><code>Assign</code></td><td>엔진 (할당 성공, 접속 정보도 함께 기록)</td></tr>
+          <tr><td class="nw">Allocating → Queued</td><td><code>Transition</code></td><td>엔진 (할당 실패: 용량 부족, 오류, 시간 초과)</td></tr>
+          <tr><td class="nw">Queued → Cancelled</td><td><code>Transition</code></td><td>Service (CancelTicket)</td></tr>
+          <tr><td class="nw">Queued → Expired</td><td><code>Transition</code></td><td>엔진 (대기 120초 초과)</td></tr>
+          <tr><td class="nw">Queued → Expired</td><td><code>ExpireIfIdle</code></td><td>엔진 (조회가 30초 넘게 끊김)</td></tr>
         </tbody>
       </table>
-      <div class="code"><span class="file">internal/matchmaking/ticket.go</span><button class="cp" type="button">복사</button><pre><code><span class="kw">func</span> (t *Ticket) TryBeginAllocation() bool {
+      <div class="code"><span class="file">internal/matchmaking/ticket.go</span><button class="cp" type="button">복사</button><pre><code><span class="cm">// 서비스와 엔진은 티켓을 직접 바꾸지 않고 Store.Transition을 부른다.</span>
+<span class="cm">// 메모리 Store는 이 메서드로 티켓 잠금 안에서 바꾼다. Redis 구현에서는 Lua 스크립트가 같은 일을 한다.</span>
+<span class="kw">func</span> (t *Ticket) tryTransition(from, to Status, now time.Time) (bool, Status) {
 	t.mu.Lock()
 	<span class="kw">defer</span> t.mu.Unlock()
-	<span class="kw">if</span> t.status != StatusQueued {
-		<span class="kw">return</span> false
+	<span class="kw">if</span> t.status != from {
+		<span class="kw">return</span> false, t.status
 	}
-	t.status = StatusAllocating
-	<span class="kw">return</span> true
+	t.status = to
+	<span class="kw">if</span> !to.Active() {
+		t.completedAt = now
+	}
+	<span class="kw">return</span> true, to
 }</code></pre></div>
     </div>
   </div>
@@ -340,9 +346,10 @@ li{margin-bottom:6px}
 	candidates := e.pool.Remove(chosen...)
 
 	<span class="cm">// 꺼낸 직후 취소된 티켓은 할당을 시작하지 못하므로 버린다.</span>
+	now := e.clock.Now()
 	players := make([]*Ticket, 0, len(candidates))
 	<span class="kw">for</span> _, t := <span class="kw">range</span> candidates {
-		<span class="kw">if</span> t.TryBeginAllocation() {
+		<span class="kw">if</span> ok, _ := e.store.Transition(t.ID, StatusQueued, StatusAllocating, now); ok {
 			players = append(players, t)
 		}
 	}
@@ -470,7 +477,7 @@ li{margin-bottom:6px}
         <h3>취소와 할당이 겹치면</h3>
         <p>엔진이 큐에서 티켓 3장을 꺼낸 직후, 플레이어 한 명이 CancelTicket을 보냈다고 하자.</p>
         <ul>
-          <li>취소 쪽 <code>TryCancel</code>이 먼저면 Cancelled가 되고, 엔진의 <code>TryBeginAllocation</code>은 실패해 그 티켓을 버린다. 나머지 2명이 minPlayers 이상이면 2명으로 매치한다.</li>
+          <li>취소 쪽 <code>Transition(Queued → Cancelled)</code>이 먼저면 Cancelled가 되고, 엔진의 <code>Transition(Queued → Allocating)</code>은 실패해 그 티켓을 버린다. 나머지 2명이 minPlayers 이상이면 2명으로 매치한다.</li>
           <li>엔진이 먼저면 Allocating이 되고, 취소 요청은 <code>FAILED_PRECONDITION</code>을 받는다.</li>
         </ul>
         <p>이 경합은 테스트 세 개로 확인한다. 큐에서 꺼낸 뒤 취소된 티켓이 빠지는지, 취소와 할당 시작을 200번 동시에 일으켜 매번 하나만 이기는지, 같은 플레이어가 50번 동시에 요청해도 티켓이 하나만 생기는지.</p>
@@ -611,7 +618,7 @@ li{margin-bottom:6px}
     {ph:'매칭 루프 · 500ms 틱'},
     {f:'G', t:'Q', l:'List → FIFOMatch → Remove', c:1},
     {f:'Q', t:'G', l:'티켓 N장', r:1, c:1},
-    {f:'G', self:1, l:'TryBeginAllocation()', c:1},
+    {f:'G', t:'Q', l:'Transition(→Allocating)', c:1},
     {f:'G', t:'R', l:'Prepare(ticketIDs)', c:1},
     {f:'R', t:'G', l:'토큰 · 어노테이션', r:1, c:1},
     {f:'G', t:'A', l:'Allocate(ctx, req)', c:1},
@@ -619,7 +626,7 @@ li{margin-bottom:6px}
     {f:'K', t:'A', l:'Allocated · 주소 · 포트', r:1, c:1},
     {f:'A', t:'G', l:'GameServer, nil', r:1, c:1},
     {f:'G', t:'R', l:'Endpoint(gs, ticketID)', c:1},
-    {f:'G', t:'Q', l:'TryAssign', c:1},
+    {f:'G', t:'Q', l:'Assign', c:1},
     {ph:'결과 조회'},
     {f:'C', t:'E', l:'GetTicket'},
     {f:'E', t:'C', l:'MATCHED · host · port · token', r:1}

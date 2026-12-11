@@ -19,7 +19,7 @@ func TestStoreKeepsFinishedTicketButAllowsNewOne(t *testing.T) {
 	}
 
 	// 끝난 티켓은 결과 조회를 위해 남아 있지만, 새 티켓을 막지는 않는다.
-	old.TryExpire(start.Add(time.Second))
+	s.Transition("old", StatusQueued, StatusExpired, start.Add(time.Second))
 	if _, ok := s.Get("old"); !ok {
 		t.Error("finished ticket should stay queryable during retention")
 	}
@@ -171,7 +171,7 @@ func TestStorePurgeRemovesFromBothMapsButKeepsNewerTicket(t *testing.T) {
 	s := NewStore()
 	old := NewTicket("old", "kim", testMode, start)
 	s.TryAdd(old)
-	old.TryExpire(start.Add(time.Second))
+	s.Transition("old", StatusQueued, StatusExpired, start.Add(time.Second))
 
 	// kim이 새 티켓을 만든 뒤 옛 티켓의 보관 기간이 끝난다.
 	newer := NewTicket("new", "kim", testMode, start.Add(2*time.Second))

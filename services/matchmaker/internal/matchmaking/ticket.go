@@ -51,7 +51,9 @@ type Snapshot struct {
 	FailureReason string
 }
 
-// Ticket은 매칭 티켓이다. 상태 전이는 모두 Try* 메서드로만 일어나며 원자적이다.
+// Ticket은 매칭 티켓이다. 바깥 코드는 티켓을 읽기만 하고, 상태는 Store의 메서드
+// (Transition, Assign, ExpireIfIdle, Touch)로만 바꾼다. 그래야 Redis 구현으로 바꿔 끼울 수 있다.
+// 메모리 Store는 아래의 소문자 메서드를 불러 이 티켓의 잠금(mu) 안에서 원자적으로 바꾼다.
 // 예를 들어 플레이어 취소와 매칭 엔진의 할당 시작이 동시에 일어나도 하나만 성공한다.
 type Ticket struct {
 	ID        string
@@ -91,9 +93,9 @@ func (t *Ticket) queuedBefore(other *Ticket) bool {
 	return t.seq < other.seq
 }
 
-// Touch는 클라이언트가 살아 있다는 신호(하트비트)를 기록한다.
+// touch는 클라이언트가 살아 있다는 신호(하트비트)를 기록한다. Store.Touch가 쓴다.
 // 끝난 티켓은 더 기다릴 일이 없으므로 갱신하지 않는다.
-func (t *Ticket) Touch(now time.Time) {
+func (t *Ticket) touch(now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.status.Active() && now.After(t.lastSeen) {
@@ -123,29 +125,8 @@ func (t *Ticket) CompletedAt() (time.Time, bool) {
 
 func (t *Ticket) IsActive() bool { return t.Status().Active() }
 
-// TryBeginAllocation은 Queued → Allocating 전이를 시도한다.
-func (t *Ticket) TryBeginAllocation() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status != StatusQueued {
-		return false
-	}
-	t.status = StatusAllocating
-	return true
-}
-
-// TryReturnToQueue는 할당이 실패했을 때 Allocating → Queued로 되돌린다.
-func (t *Ticket) TryReturnToQueue() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status != StatusAllocating {
-		return false
-	}
-	t.status = StatusQueued
-	return true
-}
-
-func (t *Ticket) TryAssign(a Assignment, now time.Time) bool {
+// tryAssign은 할당 중인 티켓에 접속 정보를 기록하고 Matched로 바꾼다. Store.Assign이 쓴다.
+func (t *Ticket) tryAssign(a Assignment, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.status != StatusAllocating {
@@ -156,25 +137,9 @@ func (t *Ticket) TryAssign(a Assignment, now time.Time) bool {
 	return true
 }
 
-func (t *Ticket) TryFail(reason string, now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status != StatusAllocating {
-		return false
-	}
-	t.failureReason = reason
-	t.complete(StatusFailed, now)
-	return true
-}
-
-// TryCancel은 큐에서 기다리는 티켓만 취소한다. 이미 할당 중이면 실패한다.
-func (t *Ticket) TryCancel(now time.Time) bool { return t.tryCompleteFromQueued(StatusCancelled, now) }
-
-func (t *Ticket) TryExpire(now time.Time) bool { return t.tryCompleteFromQueued(StatusExpired, now) }
-
-// TryExpireIfIdle은 idleSince 전부터 하트비트가 없는 대기 티켓을 Expired로 바꾼다.
-// 확인과 전이를 한 잠금 안에서 하므로, 그 사이에 들어온 조회(Touch)를 놓치지 않는다.
-func (t *Ticket) TryExpireIfIdle(idleSince, now time.Time) bool {
+// tryExpireIfIdle은 idleSince 전부터 하트비트가 없는 대기 티켓을 Expired로 바꾼다. Store.ExpireIfIdle이 쓴다.
+// 확인과 전이를 한 잠금 안에서 하므로, 그 사이에 들어온 조회(touch)를 놓치지 않는다.
+func (t *Ticket) tryExpireIfIdle(idleSince, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.status != StatusQueued || !t.lastSeen.Before(idleSince) {
@@ -216,16 +181,6 @@ func (t *Ticket) tryTransition(from, to Status, now time.Time) (bool, Status) {
 		t.completedAt = now
 	}
 	return true, to
-}
-
-func (t *Ticket) tryCompleteFromQueued(to Status, now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status != StatusQueued {
-		return false
-	}
-	t.complete(to, now)
-	return true
 }
 
 func (t *Ticket) complete(to Status, now time.Time) {

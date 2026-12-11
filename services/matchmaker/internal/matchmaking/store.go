@@ -50,7 +50,7 @@ func (s *Store) Get(id string) (*Ticket, bool) {
 // Touch는 티켓의 하트비트(마지막 조회 시각)를 기록한다. 티켓이 없으면 아무것도 하지 않는다.
 func (s *Store) Touch(id string, now time.Time) {
 	if t, ok := s.Get(id); ok {
-		t.Touch(now)
+		t.touch(now)
 	}
 }
 
@@ -69,14 +69,14 @@ func (s *Store) Transition(id string, from, to Status, now time.Time) (bool, Sta
 // 주소와 상태를 한 번에 바꿔야 해서 Transition과 따로 둔다.
 func (s *Store) Assign(id string, a Assignment, now time.Time) bool {
 	t, ok := s.Get(id)
-	return ok && t.TryAssign(a, now)
+	return ok && t.tryAssign(a, now)
 }
 
 // ExpireIfIdle은 idleSince 전부터 조회(하트비트)가 없는 대기 티켓을 Expired로 바꾼다.
 // 상태와 마지막 조회 시각을 한 번에 확인해야 해서 Transition과 따로 둔다.
 func (s *Store) ExpireIfIdle(id string, idleSince, now time.Time) bool {
 	t, ok := s.Get(id)
-	return ok && t.TryExpireIfIdle(idleSince, now)
+	return ok && t.tryExpireIfIdle(idleSince, now)
 }
 
 func (s *Store) Len() int {
