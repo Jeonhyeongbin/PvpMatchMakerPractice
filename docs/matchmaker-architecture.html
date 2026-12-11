@@ -340,7 +340,7 @@ li{margin-bottom:6px}
       <div class="code"><span class="file">internal/matchmaking/engine.go · processMode</span><button class="cp" type="button">복사</button><pre><code>matches := e.match(mode, e.pool.List(mode.Name), e.clock.Now())
 <span class="kw">for</span> _, chosen := <span class="kw">range</span> matches {
 	<span class="kw">if</span> ctx.Err() != nil {
-		<span class="kw">return</span>
+		<span class="kw">return</span> nil
 	}
 	<span class="cm">// 고른 뒤 빼기 전에 취소·만료된 티켓은 Remove 결과에서 빠진다.</span>
 	candidates := e.pool.Remove(chosen...)
@@ -348,18 +348,26 @@ li{margin-bottom:6px}
 	<span class="cm">// 꺼낸 직후 취소된 티켓은 할당을 시작하지 못하므로 버린다.</span>
 	now := e.clock.Now()
 	players := make([]*Ticket, 0, len(candidates))
-	<span class="kw">for</span> _, t := <span class="kw">range</span> candidates {
-		<span class="kw">if</span> ok, _, _ := e.store.Transition(ctx, t.ID, StatusQueued, StatusAllocating, now); ok {
+	<span class="kw">for</span> i, t := <span class="kw">range</span> candidates {
+		ok, _, err := e.store.Transition(ctx, t.ID, StatusQueued, StatusAllocating, now)
+		<span class="kw">if</span> err != nil {
+			<span class="cm">// 저장소 오류: 꺼낸 티켓을 잃지 않도록 모두 대기열로 돌려놓고 이 모드는 이번 틱에 멈춘다.</span>
+			<span class="kw">for</span> _, rest := <span class="kw">range</span> candidates[i:] {
+				e.pool.Add(rest)
+			}
+			<span class="kw">return</span> errors.Join(err, e.returnToQueue(ctx, players))
+		}
+		<span class="kw">if</span> ok {
 			players = append(players, t)
 		}
 	}
 	<span class="kw">if</span> len(players) &lt; mode.MinPlayers {
-		e.returnToQueue(ctx, players)
-		<span class="kw">return</span>
+		<span class="kw">return</span> e.returnToQueue(ctx, players)
 	}
 
-	<span class="kw">if</span> !e.allocateMatch(ctx, mode, players) {
-		<span class="kw">return</span>
+	allocated, err := e.allocateMatch(ctx, mode, players)
+	<span class="kw">if</span> !allocated || err != nil {
+		<span class="kw">return</span> err
 	}
 }</code></pre></div>
     </div>
