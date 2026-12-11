@@ -53,7 +53,7 @@ func TestCancelRemovesTicketFromQueueAndFreesPlayer(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertStatus(t, StatusCancelled, tk)
-	if n := len(h.pool.List(testMode)); n != 0 {
+	if n := h.queueLen(); n != 0 {
 		t.Errorf("queue length = %d, want 0", n)
 	}
 	if _, err := h.svc.Create(ctx, "a", testMode); err != nil {
@@ -74,7 +74,7 @@ func TestCancelIsIdempotent(t *testing.T) {
 		t.Errorf("second cancel = %v, want success", err)
 	}
 	assertStatus(t, StatusCancelled, a)
-	if n := len(h.pool.List(testMode)); n != 0 {
+	if n := h.queueLen(); n != 0 {
 		t.Errorf("queue length = %d, want 0", n)
 	}
 }
@@ -137,7 +137,7 @@ func TestConcurrentCreateForSamePlayerCreatesOneTicket(t *testing.T) {
 	if n := created.Load(); n != 1 {
 		t.Errorf("created %d tickets, want 1", n)
 	}
-	if n := len(h.pool.List(testMode)); n != 1 {
+	if n := h.queueLen(); n != 1 {
 		t.Errorf("queue length = %d, want 1", n)
 	}
 }

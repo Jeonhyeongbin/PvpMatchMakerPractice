@@ -57,7 +57,12 @@ func (s *Service) Create(ctx context.Context, playerID, gameMode string) (*Ticke
 		return nil, &AlreadyQueuedError{Existing: existing}
 	}
 
-	s.pool.Add(t)
+	if err := s.pool.Add(ctx, t); err != nil {
+		// 저장은 됐는데 대기열에 없으면 매칭도 만료도 되지 않고, 그 플레이어는 새 티켓도 만들 수 없다.
+		// 끝난 상태(Failed)로 바꿔 막힘을 푼다. 이것마저 실패하면 함께 돌려준다.
+		_, _, failErr := s.store.Transition(ctx, t.ID, StatusQueued, StatusFailed, s.clock.Now())
+		return nil, errors.Join(fmt.Errorf("enqueue ticket: %w", err), failErr)
+	}
 	s.metrics.TicketCreated(mode.Name)
 	return t, nil
 }
@@ -97,7 +102,9 @@ func (s *Service) Cancel(ctx context.Context, ticketID string) error {
 		}
 		return ErrNotCancellable
 	}
-	s.pool.Remove(t)
+	// 취소는 이미 Store에 기록됐다. 대기열에서 빼지 못해도 엔진이 나중에 꺼냈을 때
+	// Queued → Allocating 전이가 실패해 버리므로, 오류는 무시하고 성공으로 응답한다.
+	_, _ = s.pool.Remove(ctx, t)
 	s.metrics.TicketCompleted(t.GameMode, StatusCancelled.String())
 	return nil
 }

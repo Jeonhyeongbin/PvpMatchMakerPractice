@@ -166,6 +166,16 @@ func (h *harness) enqueue(playerID string) *Ticket {
 	return t
 }
 
+// queueLen은 테스트 게임 모드 대기열의 길이다.
+func (h *harness) queueLen() int {
+	h.t.Helper()
+	waiting, err := h.pool.List(h.t.Context(), testMode)
+	if err != nil {
+		h.t.Fatalf("List: %v", err)
+	}
+	return len(waiting)
+}
+
 func (h *harness) tick() {
 	h.t.Helper()
 	if err := h.engine.RunOnce(context.Background()); err != nil {

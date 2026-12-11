@@ -136,7 +136,10 @@ func (e *Engine) RunOnce(ctx context.Context) error {
 	wg.Wait()
 
 	for _, m := range modes {
-		e.metrics.SetQueueSize(m.Name, len(e.pool.List(m.Name)))
+		// 대기열을 못 읽으면 그 모드의 지표만 이번에 건너뛴다. 저장소 오류는 위 단계들이 이미 알렸다.
+		if waiting, err := e.pool.List(ctx, m.Name); err == nil {
+			e.metrics.SetQueueSize(m.Name, len(waiting))
+		}
 	}
 	// errors.Join은 nil을 건너뛴다. 모두 nil이면 nil이다.
 	return errors.Join(expireErr, purgeErr, errors.Join(modeErrs...), ctx.Err())
@@ -158,21 +161,27 @@ func (e *Engine) expireOldTickets(ctx context.Context, now time.Time) error {
 	const reason = "waited longer than queue timeout"
 	cutoff := now.Add(-e.opts.QueueTimeout)
 	for _, mode := range e.modes.All() {
+		waiting, err := e.pool.List(ctx, mode.Name)
+		if err != nil {
+			return fmt.Errorf("list %s queue: %w", mode.Name, err)
+		}
 		var old []*Ticket
-		for _, t := range e.pool.List(mode.Name) {
+		for _, t := range waiting {
 			if !t.CreatedAt.Before(cutoff) {
 				continue
 			}
 			ok, _, err := e.store.Transition(ctx, t.ID, StatusQueued, StatusExpired, now)
 			if err != nil {
-				e.dropExpired(mode.Name, old, reason)
-				return fmt.Errorf("expire old ticket %s: %w", t.ID, err)
+				return errors.Join(fmt.Errorf("expire old ticket %s: %w", t.ID, err),
+					e.dropExpired(ctx, mode.Name, old, reason))
 			}
 			if ok {
 				old = append(old, t)
 			}
 		}
-		e.dropExpired(mode.Name, old, reason)
+		if err := e.dropExpired(ctx, mode.Name, old, reason); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -186,32 +195,43 @@ func (e *Engine) expireIdleTickets(ctx context.Context, now time.Time) error {
 	}
 	idleSince := now.Add(-e.opts.IdleTimeout)
 	for _, mode := range e.modes.All() {
+		waiting, err := e.pool.List(ctx, mode.Name)
+		if err != nil {
+			return fmt.Errorf("list %s queue: %w", mode.Name, err)
+		}
 		var idle []*Ticket
-		for _, t := range e.pool.List(mode.Name) {
+		for _, t := range waiting {
 			ok, err := e.store.ExpireIfIdle(ctx, t.ID, idleSince, now)
 			if err != nil {
-				e.dropExpired(mode.Name, idle, reason)
-				return fmt.Errorf("expire idle ticket %s: %w", t.ID, err)
+				return errors.Join(fmt.Errorf("expire idle ticket %s: %w", t.ID, err),
+					e.dropExpired(ctx, mode.Name, idle, reason))
 			}
 			if ok {
 				idle = append(idle, t)
 			}
 		}
-		e.dropExpired(mode.Name, idle, reason)
+		if err := e.dropExpired(ctx, mode.Name, idle, reason); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // dropExpired는 이미 Expired로 바꾼 티켓을 대기열에서 빼고 지표에 기록한다. Store에는 보관 기간 동안 남는다.
-func (e *Engine) dropExpired(gameMode string, expired []*Ticket, reason string) {
+// 상태는 이미 Expired이므로 지표와 로그는 빼기 결과와 상관없이 남긴다. 빼지 못한 티켓은 대기열에
+// 남지만, 엔진이 나중에 꺼냈을 때 Queued → Allocating 전이가 실패해 버린다.
+func (e *Engine) dropExpired(ctx context.Context, gameMode string, expired []*Ticket, reason string) error {
 	if len(expired) == 0 {
-		return
+		return nil
 	}
-	e.pool.Remove(expired...)
 	for _, t := range expired {
 		e.recordCompleted(t, StatusExpired)
 	}
 	e.log.Info("tickets expired", "game_mode", gameMode, "tickets", len(expired), "reason", reason)
+	if _, err := e.pool.Remove(ctx, expired...); err != nil {
+		return fmt.Errorf("remove expired tickets from %s queue: %w", gameMode, err)
+	}
+	return nil
 }
 
 // processMode는 한 게임 모드의 매치를 만들어 할당한다. 저장소 오류가 나면 이 모드는 이번 틱에 멈춘다.
@@ -222,13 +242,21 @@ func (e *Engine) processMode(ctx context.Context, mode *GameMode) error {
 
 	// 대기 티켓을 보고 매칭 규칙(MatchFunc)이 고른 매치를 차례로 할당한다.
 	// 할당이 실패하면 남은 매치는 대기열에 그대로 두고 다음 틱으로 미룬다.
-	matches := e.match(mode, e.pool.List(mode.Name), e.clock.Now())
+	waiting, err := e.pool.List(ctx, mode.Name)
+	if err != nil {
+		return fmt.Errorf("list %s queue: %w", mode.Name, err)
+	}
+	matches := e.match(mode, waiting, e.clock.Now())
 	for _, chosen := range matches {
 		if ctx.Err() != nil {
 			return nil
 		}
 		// 고른 뒤 빼기 전에 취소·만료된 티켓은 Remove 결과에서 빠진다.
-		candidates := e.pool.Remove(chosen...)
+		// 빼기가 실패하면 아직 상태를 바꾸지 않았으므로 잃는 티켓 없이 이 모드를 멈춘다.
+		candidates, err := e.pool.Remove(ctx, chosen...)
+		if err != nil {
+			return fmt.Errorf("take match from %s queue: %w", mode.Name, err)
+		}
 
 		// 꺼낸 직후 취소된 티켓은 할당을 시작하지 못하므로 버린다.
 		now := e.clock.Now()
@@ -239,11 +267,13 @@ func (e *Engine) processMode(ctx context.Context, mode *GameMode) error {
 				// 이미 Pool.Remove로 뺐으므로 다시 넣지 않으면 대기열에서 사라진다.
 				// 이 티켓과 아직 보지 않은 티켓은 그대로 Queued라 대기열에 넣고,
 				// 이미 Allocating으로 바꾼 티켓은 Queued로 되돌린다.
-				for _, rest := range candidates[i:] {
-					e.pool.Add(rest)
+				var addErr error
+				if err := e.pool.Add(ctx, candidates[i:]...); err != nil {
+					addErr = fmt.Errorf("put tickets back to %s queue: %w", mode.Name, err)
 				}
 				return errors.Join(
 					fmt.Errorf("begin allocation for ticket %s: %w", t.ID, err),
+					addErr,
 					e.returnToQueue(ctx, players))
 			}
 			if ok {
@@ -357,9 +387,12 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 // returnToQueue는 할당 중인 티켓을 QUEUED로 되돌리고 대기열에 다시 넣는다.
 // 대기열은 생성 순이라, 오래 기다린 이 티켓들은 원래 자리(앞쪽)로 돌아간다.
 // 한 명이 실패해도 나머지는 계속 되돌린다. 실패한 티켓은 Allocating에 남으므로 오류로 알린다.
+// 상태를 되돌린 티켓은 모아서 대기열에 한 번에 넣는다. 넣기가 실패하면 그 티켓들은
+// Queued인데 대기열에 없는 상태로 남는다. 오류로 알리기만 하고, 바로잡는 일은 따로 한다.
 func (e *Engine) returnToQueue(ctx context.Context, players []*Ticket) error {
 	now := e.clock.Now()
 	var errs []error
+	requeued := make([]*Ticket, 0, len(players))
 	for _, p := range players {
 		ok, _, err := e.store.Transition(ctx, p.ID, StatusAllocating, StatusQueued, now)
 		if err != nil {
@@ -367,7 +400,12 @@ func (e *Engine) returnToQueue(ctx context.Context, players []*Ticket) error {
 			continue
 		}
 		if ok {
-			e.pool.Add(p)
+			requeued = append(requeued, p)
+		}
+	}
+	if len(requeued) > 0 {
+		if err := e.pool.Add(ctx, requeued...); err != nil {
+			errs = append(errs, fmt.Errorf("put %d tickets back to queue: %w", len(requeued), err))
 		}
 	}
 	return errors.Join(errs...)

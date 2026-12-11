@@ -187,7 +187,7 @@ func TestQueuedTicketExpiresAfterTimeout(t *testing.T) {
 	h.tick()
 
 	assertStatus(t, StatusExpired, a)
-	if n := len(h.pool.List(testMode)); n != 0 {
+	if n := h.queueLen(); n != 0 {
 		t.Errorf("queue length = %d, want 0", n)
 	}
 }

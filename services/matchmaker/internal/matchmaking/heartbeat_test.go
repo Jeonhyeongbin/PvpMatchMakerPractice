@@ -20,7 +20,7 @@ func TestIdleTicketExpiresWhenPollingStops(t *testing.T) {
 	h.clock.Advance(2 * time.Second)
 	h.tick()
 	assertStatus(t, StatusExpired, a)
-	if n := len(h.pool.List(testMode)); n != 0 {
+	if n := h.queueLen(); n != 0 {
 		t.Errorf("queue length = %d, want 0", n)
 	}
 	// 만료되면 활성 티켓이 풀려서, 다시 접속한 플레이어가 새 티켓을 만들 수 있다.
