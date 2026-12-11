@@ -41,13 +41,10 @@ type Options struct {
 	IdleTimeout time.Duration
 	// 끝난 티켓을 조회용으로 보관하는 시간.
 	TicketRetention time.Duration
-	// Agones 할당 호출 한 번을 기다리는 최대 시간. 넘으면 할당 오류로 센다.
+	// Agones 할당 호출 한 번을 기다리는 최대 시간. 넘으면 실패로 보고 플레이어를 대기열로 돌려보낸다.
 	// 이 제한이 없으면 Kubernetes API가 멈췄을 때 매칭 루프 전체가 함께 멈춘다.
 	AllocationTimeout time.Duration
-	// 할당 오류(시간 초과 포함)가 이 횟수만큼 쌓인 티켓은 Failed.
-	// 빈 서버 없음과 서비스 종료 중에 끊긴 호출은 세지 않는다.
-	MaxAllocationErrors int
-	// 할당이 실패했을 때 그 모드의 할당 재시도를 미루는 시간.
+	// 할당에 성공하지 못했을 때(빈 서버 없음, 오류, 시간 초과 모두) 그 모드의 할당 재시도를 미루는 시간.
 	NoCapacityBackoff time.Duration
 	GameModes         map[string]GameModeOptions
 }
@@ -255,14 +252,13 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 	elapsed := time.Since(start)
 
 	if err != nil && ctx.Err() != nil {
-		// 종료 중에 끊긴 호출은 할당 오류로 세지 않는다.
+		// 종료 중에 끊긴 호출은 실패로 보지 않는다. 지표도 백오프도 없이 대기열로만 돌려보낸다.
 		e.returnToQueue(players)
 		return false
 	}
 
 	now := e.clock.Now()
-	switch {
-	case err == nil:
+	if err == nil {
 		e.metrics.AllocationFinished(mode.Name, resultAllocated, elapsed)
 		for _, p := range players {
 			ep := e.router.Endpoint(gs, p.ID, route)
@@ -276,34 +272,25 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		e.log.Info("match allocated",
 			"match_id", matchID, "game_mode", mode.Name, "players", len(players), "game_server", gs.Name)
 		return true
-
-	case errors.Is(err, allocation.ErrNoCapacity):
-		e.metrics.AllocationFinished(mode.Name, resultNoCapacity, elapsed)
-		e.log.Warn("no ready game server; players returned to queue", "game_mode", mode.Name, "players", len(players))
-		e.returnToQueue(players)
-		e.backOff(mode.Name, now)
-		return false
-
-	default:
-		// 시간 초과도 여기로 온다. 지표만 따로 남기고 처리는 일반 오류와 같다.
-		result := resultError
-		if errors.Is(err, context.DeadlineExceeded) {
-			result = resultTimeout
-		}
-		e.metrics.AllocationFinished(mode.Name, result, elapsed)
-		e.log.Warn("allocation failed", "game_mode", mode.Name, "result", result, "err", err)
-		retry := make([]*Ticket, 0, len(players))
-		for _, p := range players {
-			if p.RecordAllocationError() >= e.opts.MaxAllocationErrors && p.TryFail(err.Error(), now) {
-				e.recordCompleted(p, StatusFailed)
-			} else {
-				retry = append(retry, p)
-			}
-		}
-		e.returnToQueue(retry)
-		e.backOff(mode.Name, now)
-		return false
 	}
+
+	// 할당에 성공하지 못하면 이유(빈 서버 없음, API 오류, 시간 초과, 경합)와 상관없이
+	// 플레이어를 대기열의 원래 자리로 돌려보내고 이 모드를 잠시 쉰다.
+	// 같은 실패가 계속되면 QueueTimeout이 지난 티켓부터 expireOldTickets가 Expired로 정리한다.
+	// 이유는 지표와 로그에만 남긴다.
+	result := resultError
+	switch {
+	case errors.Is(err, allocation.ErrNoCapacity):
+		result = resultNoCapacity
+	case errors.Is(err, context.DeadlineExceeded):
+		result = resultTimeout
+	}
+	e.metrics.AllocationFinished(mode.Name, result, elapsed)
+	e.log.Warn("allocation did not succeed; players returned to queue",
+		"game_mode", mode.Name, "result", result, "players", len(players), "err", err)
+	e.returnToQueue(players)
+	e.backOff(mode.Name, now)
+	return false
 }
 
 // returnToQueue는 할당 중인 티켓을 QUEUED로 되돌리고 대기열에 다시 넣는다.
@@ -358,9 +345,6 @@ func (o Options) Validate() error {
 	}
 	if o.AllocationTimeout <= 0 {
 		return errors.New("allocationTimeout must be positive")
-	}
-	if o.MaxAllocationErrors < 1 {
-		return errors.New("maxAllocationErrors must be at least 1")
 	}
 	if len(o.GameModes) == 0 {
 		return errors.New("at least one game mode is required")

@@ -92,6 +92,6 @@ buf lint && buf generate
 - M1(UE 연동)은 엔진 소스 빌드 중.
 - Open Match 2 도입 0, 1단계 완료: 대기열을 `Pool` 인터페이스로, 게임 모드 설정을 `GameModes`로, 매칭 규칙을 순수 함수 `FIFOMatch`로 분리했다. 다음 후보는 M2 게이트웨이, 또는 OM2 2단계(om-core 로컬 실행, Docker 필요). 단계는 로드맵의 "Open Match 2 도입" 절을 따른다.
 - 하트비트 만료 추가: `GetTicket` 조회가 하트비트다. `idleTimeout`(기본 30s) 동안 조회가 없으면 대기 티켓을 `Expired`로 정리한다. 인증이 생기면 티켓 주인의 조회만 하트비트로 셀지 정한다.
-- 할당 호출에 `allocationTimeout`(기본 10s)을 걸었고, `FAILED` 판정은 진짜 할당 오류만 센다(`maxAllocationErrors`). 빈 서버 없음과 종료 중 끊김은 세지 않는다.
+- 할당 호출에 `allocationTimeout`(기본 10s)을 걸었다. 할당에 성공하지 못하면 이유(빈 서버 없음, 오류, 시간 초과)와 상관없이 대기열의 원래 자리로 돌려보내고 `noCapacityBackoff`만큼 쉰다. 실패가 계속되면 `queueTimeout`에 걸려 `EXPIRED`로 끝난다. 오류 횟수(`maxAllocationErrors`)는 없앴다. 일시적 오류 재시도는 M3의 할당기 재시도가 맡는다. proto의 `FAILED`와 `Ticket.TryFail`은 남아 있지만 지금은 쓰는 곳이 없다.
 - CI(GitHub Actions) 추가.
 - API 게이트웨이 추가: 생성된 grpc-gateway 라우트, 요청 ID(`X-Request-Id` → 메타데이터 `x-request-id`) 전파, 요청별 시간 제한(504), `/docs`(Swagger UI), `/readyz`. 게이트웨이는 매치메이커 `internal`을 import할 수 없어서 생성된 gRPC 인터페이스로만 테스트한다. 다음 작업은 M2 개발용 인증.

@@ -244,7 +244,7 @@ li{margin-bottom:6px}
     <p>상태는 <code>Ticket</code>의 <code>Try*</code> 메서드로만 바뀐다. 각 메서드는 티켓의 <code>sync.Mutex</code> 안에서 "지금 상태가 X일 때만 Y로"를 확인하므로, 두 고루틴이 같은 티켓을 동시에 바꾸려 해도 하나만 성공한다.</p>
     <figure style="margin:0">
       <div class="diagram">
-        <svg class="mid" viewBox="0 0 1080 320" role="img" aria-label="Queued에서 할당 시작 시 Allocating, 할당 성공이면 Matched, 오류 한도 초과면 Failed, 용량 부족이나 일시 오류면 다시 Queued로 돌아가고, Queued에서 CancelTicket이면 Cancelled, 시간 초과면 Expired">
+        <svg class="mid" viewBox="0 0 1080 320" role="img" aria-label="Queued에서 할당 시작 시 Allocating, 할당 성공이면 Matched, 할당에 실패하면 이유와 상관없이 다시 Queued로 돌아가고, Queued에서 CancelTicket이면 Cancelled, 시간 초과면 Expired">
           <rect class="endb" x="20" y="50" width="160" height="56" rx="8"/>
           <text class="ti" x="100" y="83" text-anchor="middle">Cancelled</text>
           <rect class="endb" x="20" y="214" width="160" height="56" rx="8"/>
@@ -255,8 +255,6 @@ li{margin-bottom:6px}
           <text class="ti" x="670" y="165" text-anchor="middle">Allocating</text>
           <rect class="okb" x="900" y="50" width="160" height="56" rx="8"/>
           <text class="ti" x="980" y="83" text-anchor="middle">Matched</text>
-          <rect class="badb" x="900" y="214" width="160" height="56" rx="8"/>
-          <text class="ti" x="980" y="247" text-anchor="middle">Failed</text>
 
           <line class="ar" x1="270" y1="150" x2="182" y2="86" marker-end="url(#m)"/>
           <text class="lb" x="228" y="104" text-anchor="middle">CancelTicket</text>
@@ -266,13 +264,11 @@ li{margin-bottom:6px}
           <text class="lbc" x="510" y="150" text-anchor="middle">할당 시작</text>
           <line class="arc" x1="750" y1="150" x2="898" y2="84" marker-end="url(#mc)"/>
           <text class="lbc" x="812" y="102" text-anchor="middle">할당 성공</text>
-          <line class="arw" x1="750" y1="172" x2="898" y2="236" marker-end="url(#mw)"/>
-          <text class="lbw" x="842" y="232" text-anchor="middle">오류 한도 초과</text>
           <path class="arw" d="M670,188 C670,282 350,282 350,190" marker-end="url(#mw)"/>
-          <text class="lbw" x="510" y="300" text-anchor="middle">용량 부족 · 일시 오류: 생성 순 원래 자리로</text>
+          <text class="lbw" x="510" y="300" text-anchor="middle">할당 실패(용량 부족 · 오류 · 시간 초과): 생성 순 원래 자리로</text>
         </svg>
       </div>
-      <figcaption>점선 상자(Cancelled, Expired)와 Matched, Failed가 끝난 상태다. 끝나면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남는다. API에서는 <code>TICKET_STATUS_QUEUED</code>처럼 proto enum 이름으로 보인다.</figcaption>
+      <figcaption>점선 상자(Cancelled, Expired)와 Matched가 끝난 상태다. 할당 실패가 계속되면 대기 120초가 지나 Expired로 끝난다. proto에는 Failed 상태도 있지만 지금은 이 상태로 가는 경로가 없다. 끝나면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남는다. API에서는 <code>TICKET_STATUS_QUEUED</code>처럼 proto enum 이름으로 보인다.</figcaption>
     </figure>
     <div class="cols" style="margin-top:22px">
       <table class="stack">
@@ -280,8 +276,7 @@ li{margin-bottom:6px}
         <tbody>
           <tr><td class="nw">Queued → Allocating</td><td><code>TryBeginAllocation</code></td><td>엔진 (큐에서 꺼낸 직후)</td></tr>
           <tr><td class="nw">Allocating → Matched</td><td><code>TryAssign</code></td><td>엔진 (할당 성공)</td></tr>
-          <tr><td class="nw">Allocating → Queued</td><td><code>TryReturnToQueue</code></td><td>엔진 (용량 부족, 일시 오류, 시간 초과)</td></tr>
-          <tr><td class="nw">Allocating → Failed</td><td><code>TryFail</code></td><td>엔진 (할당 오류 횟수 초과)</td></tr>
+          <tr><td class="nw">Allocating → Queued</td><td><code>TryReturnToQueue</code></td><td>엔진 (할당 실패: 용량 부족, 오류, 시간 초과)</td></tr>
           <tr><td class="nw">Queued → Cancelled</td><td><code>TryCancel</code></td><td>Service (CancelTicket)</td></tr>
           <tr><td class="nw">Queued → Expired</td><td><code>TryExpire</code></td><td>엔진 (대기 120초 초과)</td></tr>
         </tbody>
@@ -375,7 +370,7 @@ li{margin-bottom:6px}
         <tbody>
           <tr><td><span class="tag t-ok">err == nil</span></td><td>전원 Matched, 접속 정보 기록, 플레이어 잠금 해제</td><td>같은 틱에서 바로 다음 매치 시도</td></tr>
           <tr><td><span class="tag t-mu">ErrNoCapacity</span></td><td>전원 Queued로 되돌려 대기열의 원래 자리(생성 순)로</td><td>2초 쉼 (Fleet 확장 대기)</td></tr>
-          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>할당 오류(10초 시간 초과 포함)가 3회 쌓인 티켓은 Failed, 나머지는 대기열의 원래 자리로. 용량 부족은 횟수에 넣지 않는다</td><td>2초 쉼</td></tr>
+          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>용량 부족과 똑같이 전원 대기열의 원래 자리로. 10초 시간 초과와 <code>Contention</code>도 여기에 든다. 실패가 계속되면 대기 120초가 지난 티켓부터 Expired</td><td>2초 쉼</td></tr>
         </tbody>
       </table>
       <div class="panel">
@@ -564,7 +559,7 @@ li{margin-bottom:6px}
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
       <tbody>
-        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 오류 한도, 용량 부족은 오류로 세지 않음, 할당 시간 초과, 종료 중 끊긴 할당은 세지 않음, 만료, 정리, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
+        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 할당 오류는 대기열로, 실패가 계속되면 만료, 할당 시간 초과, 종료 중 끊긴 할당은 백오프 없음, 만료, 정리, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
         <tr><td><code>match_test.go</code></td><td>매칭 규칙 테이블 테스트(대기 없음, 최소 인원 미만, 최대 대기 전후, 만석, 두 묶음, 남은 무리의 대기 기준), 입력 불변, 결과 슬라이스 용량 분리</td></tr>
         <tr><td><code>pool_test.go</code></td><td>넣는 순서와 상관없이 생성 순 유지, 생성 시각이 똑같은 티켓은 만든 순서(번호)로, 되돌아온 티켓이 원래 자리로, 빼기 전에 빠진 티켓은 Remove 결과에서 제외, List는 복사본</td></tr>
         <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓의 만료와 재등록, 폴링 중인 티켓 유지, 떠난 플레이어를 매치에서 제외, <code>idleTimeout: 0</code>으로 끄기, 끝난 티켓은 하트비트를 기록하지 않음</td></tr>

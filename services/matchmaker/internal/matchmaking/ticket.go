@@ -66,12 +66,9 @@ type Ticket struct {
 	status      Status
 	completedAt time.Time
 	// lastSeen은 클라이언트가 이 티켓을 마지막으로 조회한 시각이다. 하트비트 역할을 한다.
-	lastSeen time.Time
-	// allocationErrors는 이 티켓의 할당이 오류(시간 초과 포함)로 끝난 횟수다.
-	// 빈 서버가 없어서 되돌아간 시도는 세지 않는다.
-	allocationErrors int
-	assignment       *Assignment
-	failureReason    string
+	lastSeen      time.Time
+	assignment    *Assignment
+	failureReason string
 }
 
 // ticketSeq는 티켓 순서 번호를 나눠 주는 카운터다. 여러 고루틴이 동시에 티켓을 만들어도
@@ -122,14 +119,6 @@ func (t *Ticket) CompletedAt() (time.Time, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.completedAt, !t.completedAt.IsZero()
-}
-
-// RecordAllocationError는 할당 오류 횟수를 하나 올리고 올린 값을 돌려준다.
-func (t *Ticket) RecordAllocationError() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.allocationErrors++
-	return t.allocationErrors
 }
 
 func (t *Ticket) IsActive() bool { return t.Status().Active() }

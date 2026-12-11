@@ -127,13 +127,12 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	}
 
 	opts := Options{
-		TickInterval:        500 * time.Millisecond,
-		QueueTimeout:        120 * time.Second,
-		IdleTimeout:         o.idleTimeout,
-		TicketRetention:     300 * time.Second,
-		AllocationTimeout:   o.allocationTimeout,
-		MaxAllocationErrors: 2,
-		NoCapacityBackoff:   2 * time.Second,
+		TickInterval:      500 * time.Millisecond,
+		QueueTimeout:      120 * time.Second,
+		IdleTimeout:       o.idleTimeout,
+		TicketRetention:   300 * time.Second,
+		AllocationTimeout: o.allocationTimeout,
+		NoCapacityBackoff: 2 * time.Second,
 		GameModes: map[string]GameModeOptions{
 			testMode: {
 				MinPlayers:    o.minPlayers,

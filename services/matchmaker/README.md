@@ -42,8 +42,8 @@ go test ./...
 | `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s) |
 | `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 보고 `EXPIRED` (기본 30s, `0s`면 끔). 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
 | `matchmaking.ticketRetention` | 끝난 티켓을 지우기 전까지 보관하는 시간. 이 시간 안에는 `GetTicket`으로 결과를 볼 수 있다 (기본 300s) |
-| `matchmaking.allocationTimeout` | Agones 할당 호출 한 번을 기다리는 최대 시간 (기본 10s). 넘으면 할당 오류로 센다. Kubernetes API가 멈춰도 매칭 루프가 함께 멈추지 않게 한다 |
-| `matchmaking.maxAllocationErrors` | 할당 오류(시간 초과 포함)가 이 횟수만큼 쌓인 티켓은 `FAILED` (기본 3). 빈 서버가 없어서 되돌아간 시도와 매치메이커 종료 중에 끊긴 호출은 세지 않는다 |
+| `matchmaking.allocationTimeout` | Agones 할당 호출 한 번을 기다리는 최대 시간 (기본 10s). 넘으면 실패로 보고 플레이어를 대기열로 돌려보낸다. Kubernetes API가 멈춰도 매칭 루프가 함께 멈추지 않게 한다 |
+| `matchmaking.noCapacityBackoff` | 할당에 성공하지 못했을 때 그 모드의 할당을 쉬는 시간 (기본 2s). 빈 서버 없음, 오류, 시간 초과 모두 같다. 실패가 계속되면 `queueTimeout`이 지난 티켓부터 `EXPIRED` |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 플레이어별 토큰을 준다 |
@@ -86,13 +86,12 @@ UE 클라이언트(M1 `LyraMatchmaking` 플러그인)가 따를 순서다. 클�
 
 ```
 QUEUED ──매치 성사──▶ ALLOCATING ──서버 할당 성공──▶ MATCHED
-  │                     ├─ 빈 서버 없음, 일시적 할당 오류, 시간 초과 ──▶ QUEUED (원래 자리로)
-  │                     └─ 할당 오류가 maxAllocationErrors번 쌓임 ──▶ FAILED
+  │                     └─ 빈 서버 없음, 할당 오류, 시간 초과 ──▶ QUEUED (원래 자리로)
   ├─ 취소 ──▶ CANCELLED
-  └─ queueTimeout 초과, 또는 idleTimeout 동안 조회 없음 ──▶ EXPIRED
+  └─ queueTimeout 초과(할당 실패가 계속될 때 포함), 또는 idleTimeout 동안 조회 없음 ──▶ EXPIRED
 ```
 
-`MATCHED`, `FAILED`, `CANCELLED`, `EXPIRED`는 끝난 상태다. 끝난 티켓은 `ticketRetention`(300s) 동안 조회할 수 있고, 그 뒤에는 `NOT_FOUND`가 된다.
+`MATCHED`, `CANCELLED`, `EXPIRED`는 끝난 상태다. proto에는 `FAILED`도 있지만 지금은 이 상태로 가는 경로가 없다. 끝난 티켓은 `ticketRetention`(300s) 동안 조회할 수 있고, 그 뒤에는 `NOT_FOUND`가 된다.
 
 ### 1. 참가
 

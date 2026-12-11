@@ -104,56 +104,49 @@ func TestNoCapacityReturnsPlayersToFrontInOrderAndBacksOff(t *testing.T) {
 	assertStatus(t, StatusQueued, c)
 }
 
-func TestRepeatedAllocationErrorsFailTheTicket(t *testing.T) {
-	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2}) // MaxAllocationErrors = 2
+// 할당 오류는 몇 번이 나도 플레이어를 대기열로 돌려보낸다. 오류가 그치면 그대로 매칭된다.
+func TestAllocationErrorsReturnPlayersToQueue(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
 	boom := errors.New("boom")
-	h.allocator.Then(boom).Then(boom)
+	h.allocator.Then(boom).Then(boom).Then(boom)
 	a, b := h.enqueue("a"), h.enqueue("b")
 
-	h.tick()
-	assertStatus(t, StatusQueued, a)
-
-	h.clock.Advance(3 * time.Second)
-	h.tick()
-
-	assertStatus(t, StatusFailed, a, b)
-	if got := a.Snapshot().FailureReason; got != "boom" {
-		t.Errorf("failure reason = %q, want %q", got, "boom")
-	}
-
-	// 실패한 플레이어는 다시 큐에 들어올 수 있다.
-	if _, err := h.svc.Create("a", testMode); err != nil {
-		t.Errorf("re-queue after failure: %v", err)
-	}
-}
-
-// 빈 서버가 없어서 되돌아간 시도는 할당 오류로 세지 않는다.
-// 예전에는 할당을 시작할 때마다 횟수를 올려서, 빈 서버 없음 뒤의 첫 오류 한 번에 Failed가 됐다.
-func TestNoCapacityDoesNotCountTowardAllocationErrors(t *testing.T) {
-	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2}) // MaxAllocationErrors = 2
-	boom := errors.New("boom")
-	h.allocator.Then(allocation.ErrNoCapacity).Then(allocation.ErrNoCapacity).Then(boom).Then(boom)
-	a, b := h.enqueue("a"), h.enqueue("b")
-
-	// 빈 서버 없음 두 번, 오류 한 번: 오류가 한 번뿐이라 아직 대기 중이어야 한다.
 	for range 3 {
 		h.tick()
+		assertStatus(t, StatusQueued, a, b)
 		h.clock.Advance(3 * time.Second) // 백오프(2초)를 넘긴다
 	}
-	assertStatus(t, StatusQueued, a, b)
 
-	// 두 번째 오류에서 Failed.
-	h.tick()
-	assertStatus(t, StatusFailed, a, b)
+	h.tick() // 정해 둔 오류가 다 떨어져서 이번에는 할당된다.
+	assertStatus(t, StatusMatched, a, b)
 	if n := len(h.allocator.Requests()); n != 4 {
 		t.Errorf("allocation requests = %d, want 4", n)
 	}
 }
 
-// 할당 호출이 응답 없이 멈춰도 시간 제한이 지나면 틱이 끝나고, 시간 초과는 할당 오류로 센다.
-func TestAllocationTimeoutCountsAsAllocationError(t *testing.T) {
+// 할당 실패가 끝없이 이어지면 QueueTimeout(120초)이 지난 티켓이 Expired로 끝난다.
+func TestEndlessAllocationErrorsEndInExpiry(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	boom := errors.New("boom")
+	for range 100 {
+		h.allocator.Then(boom)
+	}
+	a, b := h.enqueue("a"), h.enqueue("b")
+
+	for elapsed := time.Duration(0); elapsed <= 120*time.Second; elapsed += 3 * time.Second {
+		h.tick()
+		assertStatus(t, StatusQueued, a, b)
+		h.clock.Advance(3 * time.Second)
+	}
+
+	h.tick() // 만든 지 123초: 할당 시도 전에 만료된다.
+	assertStatus(t, StatusExpired, a, b)
+}
+
+// 할당 호출이 응답 없이 멈춰도 시간 제한이 지나면 틱이 끝나고, 플레이어는 대기열로 돌아간다.
+func TestAllocationTimeoutReturnsPlayersToQueue(t *testing.T) {
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2, allocationTimeout: 20 * time.Millisecond})
-	h.allocator.Then(errHang).Then(errHang)
+	h.allocator.Then(errHang)
 	a, b := h.enqueue("a"), h.enqueue("b")
 
 	h.tick() // 20ms 뒤 시간 초과로 돌아와야 한다. 멈추면 테스트 전체 제한 시간에 걸린다.
@@ -161,17 +154,13 @@ func TestAllocationTimeoutCountsAsAllocationError(t *testing.T) {
 
 	h.clock.Advance(3 * time.Second)
 	h.tick()
-	assertStatus(t, StatusFailed, a, b)
-	if got := a.Snapshot().FailureReason; !strings.Contains(got, context.DeadlineExceeded.Error()) {
-		t.Errorf("failure reason = %q, want it to mention %q", got, context.DeadlineExceeded)
-	}
+	assertStatus(t, StatusMatched, a, b)
 }
 
-// 서비스가 꺼지면서 끊긴 할당은 할당 오류로 세지 않고 플레이어를 대기열로 되돌린다.
-func TestShutdownDuringAllocationIsNotCounted(t *testing.T) {
-	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2}) // MaxAllocationErrors = 2
-	boom := errors.New("boom")
-	h.allocator.Then(errHang).Then(boom)
+// 서비스가 꺼지면서 끊긴 할당은 실패로 보지 않는다. 백오프 없이 플레이어를 대기열로 되돌린다.
+func TestShutdownDuringAllocationSkipsBackoff(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	h.allocator.Then(errHang)
 	a, b := h.enqueue("a"), h.enqueue("b")
 
 	ctx, stop := context.WithCancel(context.Background())
@@ -184,10 +173,9 @@ func TestShutdownDuringAllocationIsNotCounted(t *testing.T) {
 	}
 	assertStatus(t, StatusQueued, a, b)
 
-	// 종료로 끊긴 호출이 세어졌다면 이번 오류가 두 번째라 Failed가 된다.
-	h.clock.Advance(3 * time.Second)
+	// 시계를 움직이지 않았다. 백오프가 걸렸다면 이번 틱은 할당을 건너뛴다.
 	h.tick()
-	assertStatus(t, StatusQueued, a, b)
+	assertStatus(t, StatusMatched, a, b)
 }
 
 func TestQueuedTicketExpiresAfterTimeout(t *testing.T) {

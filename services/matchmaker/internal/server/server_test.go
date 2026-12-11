@@ -44,7 +44,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	}
 	opts := matchmaking.Options{
 		TickInterval: time.Second, QueueTimeout: time.Minute, TicketRetention: time.Minute,
-		AllocationTimeout: time.Second, MaxAllocationErrors: 3, NoCapacityBackoff: time.Second, GameModes: modes,
+		AllocationTimeout: time.Second, NoCapacityBackoff: time.Second, GameModes: modes,
 	}
 	log := slog.New(slog.DiscardHandler)
 	reg := prometheus.NewRegistry()

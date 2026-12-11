@@ -26,14 +26,13 @@ type Config struct {
 }
 
 type MatchmakingConfig struct {
-	TickInterval        Duration                  `json:"tickInterval"`
-	QueueTimeout        Duration                  `json:"queueTimeout"`
-	IdleTimeout         Duration                  `json:"idleTimeout"`
-	TicketRetention     Duration                  `json:"ticketRetention"`
-	AllocationTimeout   Duration                  `json:"allocationTimeout"`
-	MaxAllocationErrors int                       `json:"maxAllocationErrors"`
-	NoCapacityBackoff   Duration                  `json:"noCapacityBackoff"`
-	GameModes           map[string]GameModeConfig `json:"gameModes"`
+	TickInterval      Duration                  `json:"tickInterval"`
+	QueueTimeout      Duration                  `json:"queueTimeout"`
+	IdleTimeout       Duration                  `json:"idleTimeout"`
+	TicketRetention   Duration                  `json:"ticketRetention"`
+	AllocationTimeout Duration                  `json:"allocationTimeout"`
+	NoCapacityBackoff Duration                  `json:"noCapacityBackoff"`
+	GameModes         map[string]GameModeConfig `json:"gameModes"`
 }
 
 type GameModeConfig struct {
@@ -93,13 +92,12 @@ func Default() Config {
 		GRPCAddr: ":9090",
 		HTTPAddr: ":8081",
 		Matchmaking: MatchmakingConfig{
-			TickInterval:        Duration(500 * time.Millisecond),
-			QueueTimeout:        Duration(120 * time.Second),
-			IdleTimeout:         Duration(30 * time.Second),
-			TicketRetention:     Duration(300 * time.Second),
-			AllocationTimeout:   Duration(10 * time.Second),
-			MaxAllocationErrors: 3,
-			NoCapacityBackoff:   Duration(2 * time.Second),
+			TickInterval:      Duration(500 * time.Millisecond),
+			QueueTimeout:      Duration(120 * time.Second),
+			IdleTimeout:       Duration(30 * time.Second),
+			TicketRetention:   Duration(300 * time.Second),
+			AllocationTimeout: Duration(10 * time.Second),
+			NoCapacityBackoff: Duration(2 * time.Second),
 		},
 		Allocation: AllocationConfig{
 			Mode:      AllocatorFake,
@@ -172,14 +170,13 @@ func (c Config) MatchmakingOptions() matchmaking.Options {
 		}
 	}
 	return matchmaking.Options{
-		TickInterval:        time.Duration(m.TickInterval),
-		QueueTimeout:        time.Duration(m.QueueTimeout),
-		IdleTimeout:         time.Duration(m.IdleTimeout),
-		TicketRetention:     time.Duration(m.TicketRetention),
-		AllocationTimeout:   time.Duration(m.AllocationTimeout),
-		MaxAllocationErrors: m.MaxAllocationErrors,
-		NoCapacityBackoff:   time.Duration(m.NoCapacityBackoff),
-		GameModes:           modes,
+		TickInterval:      time.Duration(m.TickInterval),
+		QueueTimeout:      time.Duration(m.QueueTimeout),
+		IdleTimeout:       time.Duration(m.IdleTimeout),
+		TicketRetention:   time.Duration(m.TicketRetention),
+		AllocationTimeout: time.Duration(m.AllocationTimeout),
+		NoCapacityBackoff: time.Duration(m.NoCapacityBackoff),
+		GameModes:         modes,
 	}
 }
 
