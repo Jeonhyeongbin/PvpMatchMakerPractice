@@ -104,6 +104,68 @@ func TestStoreTouchUpdatesLastSeen(t *testing.T) {
 	s.Touch("missing", start) // 없는 티켓은 무시한다 (패닉 없이).
 }
 
+func TestStoreAssign(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	a := Assignment{MatchID: "m1", Host: "10.0.0.1", Port: 7001, GameServerName: "gs-1"}
+
+	t.Run("할당 중인 티켓은 Matched가 되고 주소가 기록된다", func(t *testing.T) {
+		s := NewStore()
+		tk := NewTicket("t1", "kim", testMode, start)
+		s.TryAdd(tk)
+		s.Transition("t1", StatusQueued, StatusAllocating, start)
+
+		if !s.Assign("t1", a, start.Add(time.Second)) {
+			t.Fatal("Assign = false, want true")
+		}
+		snap := tk.Snapshot()
+		if snap.Status != StatusMatched || snap.Assignment == nil || *snap.Assignment != a {
+			t.Errorf("snapshot = %+v, want Matched with %+v", snap, a)
+		}
+	})
+
+	t.Run("대기 중인 티켓은 바뀌지 않는다", func(t *testing.T) {
+		s := NewStore()
+		tk := NewTicket("t1", "kim", testMode, start)
+		s.TryAdd(tk)
+
+		if s.Assign("t1", a, start.Add(time.Second)) {
+			t.Fatal("Assign = true, want false")
+		}
+		if snap := tk.Snapshot(); snap.Status != StatusQueued || snap.Assignment != nil {
+			t.Errorf("snapshot = %+v, want Queued without assignment", snap)
+		}
+	})
+}
+
+func TestStoreExpireIfIdle(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := start.Add(60 * time.Second)
+	idleSince := now.Add(-30 * time.Second) // 30초 넘게 조회가 없으면 만료
+
+	t.Run("조회가 오래 끊긴 티켓은 Expired", func(t *testing.T) {
+		s := NewStore()
+		tk := NewTicket("t1", "kim", testMode, start) // 마지막 조회 = 생성 시각(60초 전)
+		s.TryAdd(tk)
+
+		if !s.ExpireIfIdle("t1", idleSince, now) {
+			t.Fatal("ExpireIfIdle = false, want true")
+		}
+		assertStatus(t, StatusExpired, tk)
+	})
+
+	t.Run("방금 조회한 티켓은 그대로", func(t *testing.T) {
+		s := NewStore()
+		tk := NewTicket("t1", "kim", testMode, start)
+		s.TryAdd(tk)
+		s.Touch("t1", now.Add(-time.Second)) // 1초 전에 조회
+
+		if s.ExpireIfIdle("t1", idleSince, now) {
+			t.Fatal("ExpireIfIdle = true, want false")
+		}
+		assertStatus(t, StatusQueued, tk)
+	})
+}
+
 func TestStorePurgeRemovesFromBothMapsButKeepsNewerTicket(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s := NewStore()

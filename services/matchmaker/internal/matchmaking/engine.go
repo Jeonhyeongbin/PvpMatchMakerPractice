@@ -145,7 +145,10 @@ func (e *Engine) expireOldTickets(now time.Time) {
 	for _, mode := range e.modes.All() {
 		var old []*Ticket
 		for _, t := range e.pool.List(mode.Name) {
-			if t.CreatedAt.Before(cutoff) && t.TryExpire(now) {
+			if !t.CreatedAt.Before(cutoff) {
+				continue
+			}
+			if ok, _ := e.store.Transition(t.ID, StatusQueued, StatusExpired, now); ok {
 				old = append(old, t)
 			}
 		}
@@ -163,7 +166,7 @@ func (e *Engine) expireIdleTickets(now time.Time) {
 	for _, mode := range e.modes.All() {
 		var idle []*Ticket
 		for _, t := range e.pool.List(mode.Name) {
-			if t.TryExpireIfIdle(idleSince, now) {
+			if e.store.ExpireIfIdle(t.ID, idleSince, now) {
 				idle = append(idle, t)
 			}
 		}
@@ -199,9 +202,10 @@ func (e *Engine) processMode(ctx context.Context, mode *GameMode) {
 		candidates := e.pool.Remove(chosen...)
 
 		// 꺼낸 직후 취소된 티켓은 할당을 시작하지 못하므로 버린다.
+		now := e.clock.Now()
 		players := make([]*Ticket, 0, len(candidates))
 		for _, t := range candidates {
-			if t.TryBeginAllocation() {
+			if ok, _ := e.store.Transition(t.ID, StatusQueued, StatusAllocating, now); ok {
 				players = append(players, t)
 			}
 		}
@@ -263,7 +267,7 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		for _, p := range players {
 			ep := e.router.Endpoint(gs, p.ID, route)
 			a := Assignment{MatchID: matchID, Host: ep.Host, Port: ep.Port, RoutingToken: ep.Token, GameServerName: gs.Name}
-			if p.TryAssign(a, now) {
+			if e.store.Assign(p.ID, a, now) {
 				e.metrics.Matched(mode.Name, now.Sub(p.CreatedAt))
 				e.recordCompleted(p, StatusMatched)
 			}
@@ -296,8 +300,9 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 // returnToQueue는 할당 중인 티켓을 QUEUED로 되돌리고 대기열에 다시 넣는다.
 // 대기열은 생성 순이라, 오래 기다린 이 티켓들은 원래 자리(앞쪽)로 돌아간다.
 func (e *Engine) returnToQueue(players []*Ticket) {
+	now := e.clock.Now()
 	for _, p := range players {
-		if p.TryReturnToQueue() {
+		if ok, _ := e.store.Transition(p.ID, StatusAllocating, StatusQueued, now); ok {
 			e.pool.Add(p)
 		}
 	}

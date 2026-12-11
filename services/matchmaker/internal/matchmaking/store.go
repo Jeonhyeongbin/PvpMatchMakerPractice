@@ -65,6 +65,20 @@ func (s *Store) Transition(id string, from, to Status, now time.Time) (bool, Sta
 	return t.tryTransition(from, to, now)
 }
 
+// Assign은 할당 중인 티켓에 접속 정보를 기록하고 Matched로 바꾼다.
+// 주소와 상태를 한 번에 바꿔야 해서 Transition과 따로 둔다.
+func (s *Store) Assign(id string, a Assignment, now time.Time) bool {
+	t, ok := s.Get(id)
+	return ok && t.TryAssign(a, now)
+}
+
+// ExpireIfIdle은 idleSince 전부터 조회(하트비트)가 없는 대기 티켓을 Expired로 바꾼다.
+// 상태와 마지막 조회 시각을 한 번에 확인해야 해서 Transition과 따로 둔다.
+func (s *Store) ExpireIfIdle(id string, idleSince, now time.Time) bool {
+	t, ok := s.Get(id)
+	return ok && t.TryExpireIfIdle(idleSince, now)
+}
+
 func (s *Store) Len() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
