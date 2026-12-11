@@ -115,8 +115,8 @@ func (e *Engine) safeRunOnce(ctx context.Context) {
 
 func (e *Engine) RunOnce(ctx context.Context) error {
 	now := e.clock.Now()
-	e.expireQueuedTickets(now)
-	e.store.PurgeCompletedBefore(now.Add(-e.opts.TicketRetention))
+	e.expireQueuedTickets(ctx, now)
+	e.store.PurgeCompletedBefore(ctx, now.Add(-e.opts.TicketRetention))
 
 	var wg sync.WaitGroup
 	for _, m := range e.modes.All() {
@@ -134,13 +134,13 @@ func (e *Engine) RunOnce(ctx context.Context) error {
 //  1. 명단 받기(Pool.List)  2. 조건에 맞는 티켓을 Expired로 바꾸며 고르기  3. 빼기(dropExpired)
 //
 // 상태를 먼저 Expired로 바꾸므로, 빼기 전에 매칭 루프가 집어 가도 할당을 시작하지 못한다.
-func (e *Engine) expireQueuedTickets(now time.Time) {
-	e.expireOldTickets(now)
-	e.expireIdleTickets(now)
+func (e *Engine) expireQueuedTickets(ctx context.Context, now time.Time) {
+	e.expireOldTickets(ctx, now)
+	e.expireIdleTickets(ctx, now)
 }
 
 // expireOldTickets는 만든 지 QueueTimeout이 지나도록 매칭되지 않은 티켓을 정리한다.
-func (e *Engine) expireOldTickets(now time.Time) {
+func (e *Engine) expireOldTickets(ctx context.Context, now time.Time) {
 	cutoff := now.Add(-e.opts.QueueTimeout)
 	for _, mode := range e.modes.All() {
 		var old []*Ticket
@@ -148,7 +148,7 @@ func (e *Engine) expireOldTickets(now time.Time) {
 			if !t.CreatedAt.Before(cutoff) {
 				continue
 			}
-			if ok, _ := e.store.Transition(t.ID, StatusQueued, StatusExpired, now); ok {
+			if ok, _, _ := e.store.Transition(ctx, t.ID, StatusQueued, StatusExpired, now); ok {
 				old = append(old, t)
 			}
 		}
@@ -158,7 +158,7 @@ func (e *Engine) expireOldTickets(now time.Time) {
 
 // expireIdleTickets는 하트비트(GetTicket 폴링)가 IdleTimeout 동안 끊긴 티켓을 정리한다.
 // 클라이언트가 죽거나 로그아웃한 플레이어가 매치에 들어가 빈자리가 되는 것을 막는다.
-func (e *Engine) expireIdleTickets(now time.Time) {
+func (e *Engine) expireIdleTickets(ctx context.Context, now time.Time) {
 	if e.opts.IdleTimeout <= 0 {
 		return
 	}
@@ -166,7 +166,7 @@ func (e *Engine) expireIdleTickets(now time.Time) {
 	for _, mode := range e.modes.All() {
 		var idle []*Ticket
 		for _, t := range e.pool.List(mode.Name) {
-			if e.store.ExpireIfIdle(t.ID, idleSince, now) {
+			if ok, _ := e.store.ExpireIfIdle(ctx, t.ID, idleSince, now); ok {
 				idle = append(idle, t)
 			}
 		}
@@ -205,12 +205,12 @@ func (e *Engine) processMode(ctx context.Context, mode *GameMode) {
 		now := e.clock.Now()
 		players := make([]*Ticket, 0, len(candidates))
 		for _, t := range candidates {
-			if ok, _ := e.store.Transition(t.ID, StatusQueued, StatusAllocating, now); ok {
+			if ok, _, _ := e.store.Transition(ctx, t.ID, StatusQueued, StatusAllocating, now); ok {
 				players = append(players, t)
 			}
 		}
 		if len(players) < mode.MinPlayers {
-			e.returnToQueue(players)
+			e.returnToQueue(ctx, players)
 			return
 		}
 
@@ -257,7 +257,7 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 
 	if err != nil && ctx.Err() != nil {
 		// 종료 중에 끊긴 호출은 실패로 보지 않는다. 지표도 백오프도 없이 대기열로만 돌려보낸다.
-		e.returnToQueue(players)
+		e.returnToQueue(ctx, players)
 		return false
 	}
 
@@ -267,7 +267,7 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		for _, p := range players {
 			ep := e.router.Endpoint(gs, p.ID, route)
 			a := Assignment{MatchID: matchID, Host: ep.Host, Port: ep.Port, RoutingToken: ep.Token, GameServerName: gs.Name}
-			if e.store.Assign(p.ID, a, now) {
+			if ok, _ := e.store.Assign(ctx, p.ID, a, now); ok {
 				e.metrics.Matched(mode.Name, now.Sub(p.CreatedAt))
 				e.recordCompleted(p, StatusMatched)
 			}
@@ -292,17 +292,17 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 	e.metrics.AllocationFinished(mode.Name, result, elapsed)
 	e.log.Warn("allocation did not succeed; players returned to queue",
 		"game_mode", mode.Name, "result", result, "players", len(players), "err", err)
-	e.returnToQueue(players)
+	e.returnToQueue(ctx, players)
 	e.backOff(mode.Name, now)
 	return false
 }
 
 // returnToQueue는 할당 중인 티켓을 QUEUED로 되돌리고 대기열에 다시 넣는다.
 // 대기열은 생성 순이라, 오래 기다린 이 티켓들은 원래 자리(앞쪽)로 돌아간다.
-func (e *Engine) returnToQueue(players []*Ticket) {
+func (e *Engine) returnToQueue(ctx context.Context, players []*Ticket) {
 	now := e.clock.Now()
 	for _, p := range players {
-		if ok, _ := e.store.Transition(p.ID, StatusAllocating, StatusQueued, now); ok {
+		if ok, _, _ := e.store.Transition(ctx, p.ID, StatusAllocating, StatusQueued, now); ok {
 			e.pool.Add(p)
 		}
 	}

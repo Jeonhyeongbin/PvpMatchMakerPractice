@@ -9,6 +9,7 @@ import (
 // 폴링이 idleTimeout 이상 끊긴 대기 티켓은 매칭 루프가 Expired로 정리한다.
 
 func TestIdleTicketExpiresWhenPollingStops(t *testing.T) {
+	ctx := t.Context()
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 4, idleTimeout: 10 * time.Second})
 	a := h.enqueue("a")
 
@@ -23,19 +24,20 @@ func TestIdleTicketExpiresWhenPollingStops(t *testing.T) {
 		t.Errorf("queue length = %d, want 0", n)
 	}
 	// 만료되면 활성 티켓이 풀려서, 다시 접속한 플레이어가 새 티켓을 만들 수 있다.
-	if _, err := h.svc.Create("a", testMode); err != nil {
+	if _, err := h.svc.Create(ctx, "a", testMode); err != nil {
 		t.Errorf("re-queue after idle expiry: %v", err)
 	}
 }
 
 func TestPollingKeepsTicketQueued(t *testing.T) {
+	ctx := t.Context()
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 4, idleTimeout: 10 * time.Second})
 	a := h.enqueue("a")
 
 	// 5초마다 조회하면 30초가 지나도 살아 있다.
 	for range 6 {
 		h.clock.Advance(5 * time.Second)
-		if _, err := h.svc.Get(a.ID); err != nil {
+		if _, err := h.svc.Get(ctx, a.ID); err != nil {
 			t.Fatalf("Get: %v", err)
 		}
 		h.tick()
@@ -70,17 +72,18 @@ func TestZeroIdleTimeoutDisablesHeartbeat(t *testing.T) {
 }
 
 func TestTouchIgnoresFinishedTicket(t *testing.T) {
+	ctx := t.Context()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s := NewStore()
 	tk := NewTicket("t1", "p1", testMode, start)
-	s.TryAdd(tk)
-	s.Transition("t1", StatusQueued, StatusCancelled, start.Add(time.Second))
+	s.TryAdd(ctx, tk)
+	s.Transition(ctx, "t1", StatusQueued, StatusCancelled, start.Add(time.Second))
 
-	s.Touch("t1", start.Add(5*time.Second))
+	s.Touch(ctx, "t1", start.Add(5*time.Second))
 	if got := tk.LastSeen(); !got.Equal(start) {
 		t.Errorf("LastSeen = %v, want %v (finished tickets do not record heartbeats)", got, start)
 	}
-	if s.ExpireIfIdle("t1", start.Add(time.Hour), start.Add(time.Hour)) {
+	if ok, _ := s.ExpireIfIdle(ctx, "t1", start.Add(time.Hour), start.Add(time.Hour)); ok {
 		t.Error("ExpireIfIdle succeeded on a cancelled ticket")
 	}
 }

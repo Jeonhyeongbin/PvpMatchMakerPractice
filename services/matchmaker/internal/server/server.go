@@ -21,12 +21,21 @@ const errorDomain = "matchmaking.v1"
 // 쉼표는 GameServer 어노테이션(플레이어 목록)의 구분자라서 허용하지 않는다.
 var playerIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
-type Matchmaking struct {
-	matchmakingv1.UnimplementedMatchmakingServiceServer
-	svc *matchmaking.Service
+// ticketService는 핸들러가 쓰는 매칭 서비스 기능이다. 실제로는 *matchmaking.Service가 채운다.
+// 테스트에서 저장소 오류를 내는 가짜로 바꿔 끼우려고 인터페이스로 받는다.
+type ticketService interface {
+	GameModes() []matchmaking.GameModeInfo
+	Create(ctx context.Context, playerID, gameMode string) (*matchmaking.Ticket, error)
+	Get(ctx context.Context, ticketID string) (*matchmaking.Ticket, error)
+	Cancel(ctx context.Context, ticketID string) error
 }
 
-func New(svc *matchmaking.Service) *Matchmaking { return &Matchmaking{svc: svc} }
+type Matchmaking struct {
+	matchmakingv1.UnimplementedMatchmakingServiceServer
+	svc ticketService
+}
+
+func New(svc ticketService) *Matchmaking { return &Matchmaking{svc: svc} }
 
 func (m *Matchmaking) ListGameModes(context.Context, *matchmakingv1.ListGameModesRequest) (*matchmakingv1.ListGameModesResponse, error) {
 	modes := m.svc.GameModes()
@@ -42,7 +51,7 @@ func (m *Matchmaking) ListGameModes(context.Context, *matchmakingv1.ListGameMode
 	return res, nil
 }
 
-func (m *Matchmaking) CreateTicket(_ context.Context, req *matchmakingv1.CreateTicketRequest) (*matchmakingv1.CreateTicketResponse, error) {
+func (m *Matchmaking) CreateTicket(ctx context.Context, req *matchmakingv1.CreateTicketRequest) (*matchmakingv1.CreateTicketResponse, error) {
 	var violations []*errdetails.BadRequest_FieldViolation
 	if !playerIDPattern.MatchString(req.GetPlayerId()) {
 		violations = append(violations, &errdetails.BadRequest_FieldViolation{
@@ -57,7 +66,7 @@ func (m *Matchmaking) CreateTicket(_ context.Context, req *matchmakingv1.CreateT
 		return nil, badRequest(violations...)
 	}
 
-	t, err := m.svc.Create(req.GetPlayerId(), req.GetGameMode())
+	t, err := m.svc.Create(ctx, req.GetPlayerId(), req.GetGameMode())
 	var queued *matchmaking.AlreadyQueuedError
 	switch {
 	case err == nil:
@@ -77,16 +86,22 @@ func (m *Matchmaking) CreateTicket(_ context.Context, req *matchmakingv1.CreateT
 	}
 }
 
-func (m *Matchmaking) GetTicket(_ context.Context, req *matchmakingv1.GetTicketRequest) (*matchmakingv1.GetTicketResponse, error) {
-	t, err := m.svc.Get(req.GetTicketId())
-	if err != nil {
+func (m *Matchmaking) GetTicket(ctx context.Context, req *matchmakingv1.GetTicketRequest) (*matchmakingv1.GetTicketResponse, error) {
+	t, err := m.svc.Get(ctx, req.GetTicketId())
+	switch {
+	case err == nil:
+		return &matchmakingv1.GetTicketResponse{Ticket: toProto(t.Snapshot())}, nil
+	case errors.Is(err, matchmaking.ErrTicketNotFound):
 		return nil, status.Error(codes.NotFound, err.Error())
+	default:
+		// 저장소 오류(Redis 끊김 등)를 NotFound로 돌려주면 클라이언트가 티켓이 사라진 줄 알고
+		// 폴링을 멈춘다. 잠깐의 장애일 수 있으므로 Internal로 돌려준다.
+		return nil, status.Error(codes.Internal, err.Error())
 	}
-	return &matchmakingv1.GetTicketResponse{Ticket: toProto(t.Snapshot())}, nil
 }
 
-func (m *Matchmaking) CancelTicket(_ context.Context, req *matchmakingv1.CancelTicketRequest) (*matchmakingv1.CancelTicketResponse, error) {
-	switch err := m.svc.Cancel(req.GetTicketId()); {
+func (m *Matchmaking) CancelTicket(ctx context.Context, req *matchmakingv1.CancelTicketRequest) (*matchmakingv1.CancelTicketResponse, error) {
+	switch err := m.svc.Cancel(ctx, req.GetTicketId()); {
 	case err == nil:
 		return &matchmakingv1.CancelTicketResponse{}, nil
 	case errors.Is(err, matchmaking.ErrTicketNotFound):

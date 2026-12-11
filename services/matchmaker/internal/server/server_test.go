@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -191,6 +193,35 @@ func TestUnknownTicketReturnsNotFound(t *testing.T) {
 	_, err := f.client.GetTicket(t.Context(), &matchmakingv1.GetTicketRequest{TicketId: "nope"})
 	if code := status.Code(err); code != codes.NotFound {
 		t.Errorf("code = %v, want NotFound", code)
+	}
+}
+
+// failingService는 Get만 저장소 오류를 낸다. 나머지 메서드는 임베딩한 인터페이스 값(nil)이라 부르면 패닉한다.
+type failingService struct {
+	ticketService
+	err error
+}
+
+func (f failingService) Get(context.Context, string) (*matchmaking.Ticket, error) { return nil, f.err }
+
+// 저장소 오류는 NotFound가 아니라 Internal이어야 한다. NotFound를 받은 클라이언트는 폴링을 멈추기 때문이다.
+func TestGetTicketStorageErrorIsInternalNotNotFound(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want codes.Code
+	}{
+		{name: "없는 티켓", err: fmt.Errorf("get ticket: %w", matchmaking.ErrTicketNotFound), want: codes.NotFound},
+		{name: "저장소 오류", err: errors.New("get ticket: connection refused"), want: codes.Internal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := New(failingService{err: tt.err})
+			_, err := m.GetTicket(t.Context(), &matchmakingv1.GetTicketRequest{TicketId: "t1"})
+			if code := status.Code(err); code != tt.want {
+				t.Errorf("code = %v, want %v", code, tt.want)
+			}
+		})
 	}
 }
 

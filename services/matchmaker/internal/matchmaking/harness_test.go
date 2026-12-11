@@ -159,7 +159,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 
 func (h *harness) enqueue(playerID string) *Ticket {
 	h.t.Helper()
-	t, err := h.svc.Create(playerID, testMode)
+	t, err := h.svc.Create(h.t.Context(), playerID, testMode)
 	if err != nil {
 		h.t.Fatalf("create ticket for %s: %v", playerID, err)
 	}

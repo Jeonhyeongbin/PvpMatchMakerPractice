@@ -349,12 +349,12 @@ li{margin-bottom:6px}
 	now := e.clock.Now()
 	players := make([]*Ticket, 0, len(candidates))
 	<span class="kw">for</span> _, t := <span class="kw">range</span> candidates {
-		<span class="kw">if</span> ok, _ := e.store.Transition(t.ID, StatusQueued, StatusAllocating, now); ok {
+		<span class="kw">if</span> ok, _, _ := e.store.Transition(ctx, t.ID, StatusQueued, StatusAllocating, now); ok {
 			players = append(players, t)
 		}
 	}
 	<span class="kw">if</span> len(players) &lt; mode.MinPlayers {
-		e.returnToQueue(players)
+		e.returnToQueue(ctx, players)
 		<span class="kw">return</span>
 	}
 

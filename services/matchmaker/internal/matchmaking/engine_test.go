@@ -159,6 +159,7 @@ func TestAllocationTimeoutReturnsPlayersToQueue(t *testing.T) {
 
 // 서비스가 꺼지면서 끊긴 할당은 실패로 보지 않는다. 백오프 없이 플레이어를 대기열로 되돌린다.
 func TestShutdownDuringAllocationSkipsBackoff(t *testing.T) {
+	ctx := t.Context()
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
 	h.allocator.Then(errHang)
 	a, b := h.enqueue("a"), h.enqueue("b")
@@ -192,18 +193,19 @@ func TestQueuedTicketExpiresAfterTimeout(t *testing.T) {
 }
 
 func TestCompletedTicketsArePurgedAfterRetention(t *testing.T) {
+	ctx := t.Context()
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
 	a := h.enqueue("a")
 	h.enqueue("b")
 	h.tick()
-	if _, ok := h.store.Get(a.ID); !ok {
+	if _, err := h.store.Get(ctx, a.ID); err != nil {
 		t.Fatal("matched ticket should still be queryable")
 	}
 
 	h.clock.Advance(301 * time.Second)
 	h.tick()
 
-	if _, ok := h.store.Get(a.ID); ok {
+	if _, err := h.store.Get(ctx, a.ID); !errors.Is(err, ErrTicketNotFound) {
 		t.Error("ticket should be purged after retention")
 	}
 }
