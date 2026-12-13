@@ -210,6 +210,60 @@ func TestCompletedTicketsArePurgedAfterRetention(t *testing.T) {
 	}
 }
 
+// addGhost는 취소된 티켓이 대기열에 남은 상태를 만든다. returnToQueue가 상태를 Queued로 되돌린 뒤
+// 대기열에 넣기 전에 취소가 끼어든 경우와 같은 결과다. 보관 기간이 지나 Store에서 지워질 때까지 시계를 돌린다.
+func addGhost(h *harness) *Ticket {
+	h.t.Helper()
+	ctx := h.t.Context()
+	ghost := h.enqueue("ghost")
+	if err := h.svc.Cancel(ctx, ghost.ID); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.pool.Add(ctx, ghost); err != nil {
+		h.t.Fatal(err)
+	}
+	h.clock.Advance(301 * time.Second)
+	h.tick() // 보관 기간이 지난 ghost를 Store에서 지운다. 대기열에는 남는다.
+	if _, err := h.store.Get(ctx, ghost.ID); !errors.Is(err, ErrTicketNotFound) {
+		h.t.Fatal("ghost should be purged from store")
+	}
+	return ghost
+}
+
+func TestTicketMissingFromStoreDoesNotBlockMode(t *testing.T) {
+	// idleTimeout을 켜서 두 만료 규칙(오래됨, 조회 끊김)이 모두 ghost를 만나게 한다.
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 4, idleTimeout: 30 * time.Second})
+	addGhost(h)
+
+	b, c := h.enqueue("b"), h.enqueue("c")
+	h.clock.Advance(11 * time.Second) // MaxWait(10s)이 지나 b, c 두 명으로 매치
+	h.tick()                          // 오류가 나면 tick이 테스트를 실패시킨다
+
+	assertStatus(t, StatusMatched, b, c)
+	if n := h.queueLen(); n != 0 {
+		t.Errorf("queue length = %d, want 0 (ghost should be removed)", n)
+	}
+}
+
+// QueueTimeout이 보관 기간보다 길면 만료 단계보다 매칭 단계가 먼저 ghost를 만난다.
+// processMode를 직접 불러 그 경로를 확인한다.
+func TestProcessModeSkipsTicketMissingFromStore(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 4})
+	addGhost(h)
+
+	b, c := h.enqueue("b"), h.enqueue("c")
+	mode, _ := h.modes.Get(testMode)
+	if err := h.engine.processMode(ctx, mode); err != nil {
+		t.Fatalf("processMode: %v", err)
+	}
+
+	assertStatus(t, StatusMatched, b, c)
+	if n := h.queueLen(); n != 0 {
+		t.Errorf("queue length = %d, want 0 (ghost should be dropped)", n)
+	}
+}
+
 func TestAllocationRequestCarriesSelectorLabelsAndPlayerList(t *testing.T) {
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
 	h.enqueue("alice")

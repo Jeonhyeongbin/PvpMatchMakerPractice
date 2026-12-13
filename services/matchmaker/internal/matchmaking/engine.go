@@ -165,21 +165,25 @@ func (e *Engine) expireOldTickets(ctx context.Context, now time.Time) error {
 		if err != nil {
 			return fmt.Errorf("list %s queue: %w", mode.Name, err)
 		}
-		var old []*Ticket
+		var old, gone []*Ticket
 		for _, t := range waiting {
 			if !t.CreatedAt.Before(cutoff) {
 				continue
 			}
 			ok, _, err := e.store.Transition(ctx, t.ID, StatusQueued, StatusExpired, now)
+			if errors.Is(err, ErrTicketNotFound) {
+				gone = append(gone, t)
+				continue
+			}
 			if err != nil {
 				return errors.Join(fmt.Errorf("expire old ticket %s: %w", t.ID, err),
-					e.dropExpired(ctx, mode.Name, old, reason))
+					e.dropExpired(ctx, mode.Name, old, reason), e.dropGone(ctx, mode.Name, gone))
 			}
 			if ok {
 				old = append(old, t)
 			}
 		}
-		if err := e.dropExpired(ctx, mode.Name, old, reason); err != nil {
+		if err := errors.Join(e.dropExpired(ctx, mode.Name, old, reason), e.dropGone(ctx, mode.Name, gone)); err != nil {
 			return err
 		}
 	}
@@ -199,18 +203,22 @@ func (e *Engine) expireIdleTickets(ctx context.Context, now time.Time) error {
 		if err != nil {
 			return fmt.Errorf("list %s queue: %w", mode.Name, err)
 		}
-		var idle []*Ticket
+		var idle, gone []*Ticket
 		for _, t := range waiting {
 			ok, err := e.store.ExpireIfIdle(ctx, t.ID, idleSince, now)
+			if errors.Is(err, ErrTicketNotFound) {
+				gone = append(gone, t)
+				continue
+			}
 			if err != nil {
 				return errors.Join(fmt.Errorf("expire idle ticket %s: %w", t.ID, err),
-					e.dropExpired(ctx, mode.Name, idle, reason))
+					e.dropExpired(ctx, mode.Name, idle, reason), e.dropGone(ctx, mode.Name, gone))
 			}
 			if ok {
 				idle = append(idle, t)
 			}
 		}
-		if err := e.dropExpired(ctx, mode.Name, idle, reason); err != nil {
+		if err := errors.Join(e.dropExpired(ctx, mode.Name, idle, reason), e.dropGone(ctx, mode.Name, gone)); err != nil {
 			return err
 		}
 	}
@@ -230,6 +238,21 @@ func (e *Engine) dropExpired(ctx context.Context, gameMode string, expired []*Ti
 	e.log.Info("tickets expired", "game_mode", gameMode, "tickets", len(expired), "reason", reason)
 	if _, err := e.pool.Remove(ctx, expired...); err != nil {
 		return fmt.Errorf("remove expired tickets from %s queue: %w", gameMode, err)
+	}
+	return nil
+}
+
+// dropGone은 Store에는 없고 대기열에만 남은 티켓을 대기열에서 뺀다.
+// 취소와 대기열 되돌리기(returnToQueue)가 엇갈리면 끝난 티켓이 대기열에 들어갈 수 있다.
+// 그 티켓이 보관 기간을 넘겨 Store에서 지워지면, 그대로 둘 경우 매 틱 ErrTicketNotFound가 나서
+// 그 모드의 매칭과 만료가 멈춘다. 이미 끝나고 지워진 티켓이므로 대기열에서 빼기만 하면 된다.
+func (e *Engine) dropGone(ctx context.Context, gameMode string, gone []*Ticket) error {
+	if len(gone) == 0 {
+		return nil
+	}
+	e.log.Warn("removed tickets missing from store", "game_mode", gameMode, "tickets", len(gone))
+	if _, err := e.pool.Remove(ctx, gone...); err != nil {
+		return fmt.Errorf("remove missing tickets from %s queue: %w", gameMode, err)
 	}
 	return nil
 }
@@ -263,6 +286,10 @@ func (e *Engine) processMode(ctx context.Context, mode *GameMode) error {
 		players := make([]*Ticket, 0, len(candidates))
 		for i, t := range candidates {
 			ok, _, err := e.store.Transition(ctx, t.ID, StatusQueued, StatusAllocating, now)
+			if errors.Is(err, ErrTicketNotFound) {
+				// Store에서 이미 지워진 티켓이다 (dropGone 참고). 위에서 Pool.Remove로 뺐으니 버리기만 하면 된다.
+				continue
+			}
 			if err != nil {
 				// 이미 Pool.Remove로 뺐으므로 다시 넣지 않으면 대기열에서 사라진다.
 				// 이 티켓과 아직 보지 않은 티켓은 그대로 Queued라 대기열에 넣고,
