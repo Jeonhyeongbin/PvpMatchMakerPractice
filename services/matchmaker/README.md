@@ -42,6 +42,28 @@ go test ./...
 - Redis는 [miniredis](https://github.com/alicebob/miniredis)(프로세스 안에서 도는 가짜 Redis)로 대신하므로 테스트에는 Redis나 Docker가 필요 없다.
 - 동시성 테스트(같은 플레이어 동시 요청, 취소와 할당 시작 경합, 취소와 대기열 되돌리기 경합)도 들어 있다. 경합 탐지기(`go test -race`)는 cgo가 필요해서 Linux CI([ci.yml](../../.github/workflows/ci.yml))에서 돌린다.
 
+### Open Match 2(om-core) 통합 테스트
+
+`internal/openmatch`(om-core 대기열과 MMF)의 om-core 호출은 실제 om-core가 있어야 해서 `integration` 태그로 분리했다. `go test ./...`와 CI에서는 돌지 않는다.
+
+om-core는 Go 프로그램 하나라 소스에서 빌드해 띄운다. 버전은 `go.mod`에 고정한 것을 쓴다. `memory` 모드는 상태를 프로세스 메모리에만 두므로 Redis와 Docker가 필요 없다. 저장소 루트의 PowerShell에서:
+
+```powershell
+$v = go list -m -f '{{.Version}}' github.com/googleforgames/open-match2/v2
+$env:GOBIN = "$env:TEMP\om-core"; go install "github.com/googleforgames/open-match2/v2@$v"; Remove-Item Env:GOBIN
+$env:OM_STATE_STORAGE_TYPE = "memory"; $env:OM_OTEL_SIDECAR = "false"; $env:OM_LOGGING_FORMAT = "text"; $env:PORT = "18080"
+& "$env:TEMP\om-core\open-match2.exe"
+```
+
+om-core가 gRPC 50581에 뜨면 다른 터미널에서:
+
+```powershell
+go test -tags integration ./services/matchmaker/internal/openmatch
+```
+
+- 테스트가 MMF를 127.0.0.1의 빈 포트에 띄우고, om-core가 `http://127.0.0.1`로 접속한다. om-core 주소는 `OM_CORE_ADDR`, om-core가 부를 MMF 주소는 `OM_MMF_HOST`로 바꾼다.
+- om-core의 활성화·비활성화·만료는 반영까지 몇 초 걸려서 테스트가 30초쯤 걸린다.
+
 ## 설정
 
 [config/matchmaker.yaml](config/matchmaker.yaml). 경로는 `-config` 플래그나 `MATCHMAKER_CONFIG` 환경 변수로 바꾼다. 시간 값은 `500ms`, `20s`처럼 적는다.

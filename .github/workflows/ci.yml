@@ -55,11 +55,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # buf v1.76.0은 Go 1.26.7 이상이 필요해서 go.mod(1.26.2) 대신 1.26의 최신 패치를 쓴다.
+      # buf v1.76.0은 Go 1.26.7 이상이 필요하다. go.mod가 1.26.10이라 그대로 따른다.
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26.x"
-          check-latest: true
+          go-version-file: go.mod
 
       - name: buf lint
         run: go run "$BUF" lint

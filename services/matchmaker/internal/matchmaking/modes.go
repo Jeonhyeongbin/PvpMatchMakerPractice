@@ -22,7 +22,7 @@ type GameMode struct {
 	GameModeOptions
 }
 
-// GameModes는 설정된 게임 모드 목록이다. 설정만 담고, 대기 티켓은 Pool이 갖는다.
+// GameModes는 설정된 게임 모드 목록이다. 설정만 담고, 대기 티켓은 Queue가 갖는다.
 // 이름은 대소문자를 구분하지 않고 찾는다.
 type GameModes struct {
 	byName map[string]*GameMode

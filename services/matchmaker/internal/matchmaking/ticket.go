@@ -55,6 +55,8 @@ type Ticket struct {
 	PlayerID  string
 	GameMode  string
 	CreatedAt time.Time
+	// QueueID는 대기열(om-core) 쪽 티켓 ID다. 켜고 끌 때 쓴다.
+	QueueID string
 
 	status      Status
 	completedAt time.Time
