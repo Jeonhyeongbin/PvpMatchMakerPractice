@@ -22,3 +22,6 @@ Dockerfile  text eol=lf
 *.proto     text eol=lf
 go.mod      text eol=lf
 go.sum      text eol=lf
+
+# Redis Lua 스크립트는 go:embed로 바이너리에 들어간다. OS마다 내용(과 스크립트 SHA)이 달라지지 않게 LF로 고정
+*.lua       text eol=lf
