@@ -1,0 +1,76 @@
+# 매치메이커가 티켓과 대기열을 두는 Redis (minikube 개발용 한 대)
+#
+#   kubectl apply -f deploy/k8s/redis.yaml
+#
+# 디스크에 저장하지 않으므로 Pod가 다시 뜨면 비워진다(개발용).
+# 클러스터 안(ClusterIP)에서만 열리므로 비밀번호는 걸지 않는다.
+# GKE에서는 관리형 Redis(Cluster 모드 끔)를 쓰고, 비밀번호는 매치메이커의 REDIS_PASSWORD 환경 변수로 넘긴다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: default
+  labels:
+    app: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          # 스냅숏과 AOF를 끈다. 다른 Pod가 Service로 접속하므로 보호 모드도 끈다.
+          args: ["--save", "", "--appendonly", "no", "--protected-mode", "no"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: redis
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999 # 이미지 안의 redis 사용자
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        # 작업 디렉터리. 루트 파일시스템이 읽기 전용이라 따로 둔다.
+        - name: data
+          emptyDir: {}
+---
+# 매치메이커가 redis:6379로 접속한다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: default
+spec:
+  type: ClusterIP
+  selector:
+    app: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis

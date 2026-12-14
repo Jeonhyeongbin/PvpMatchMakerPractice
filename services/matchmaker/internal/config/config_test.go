@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +60,43 @@ func TestDeployManifestConfigIsValid(t *testing.T) {
 	}
 	if cfg.Allocation.Mode != AllocatorAgones {
 		t.Errorf("deployed allocation mode = %q, want agones", cfg.Allocation.Mode)
+	}
+	// 기본값(127.0.0.1)은 컨테이너 자신을 가리켜서 클러스터 안의 Redis에 닿지 않는다.
+	if cfg.Redis.Addr == Default().Redis.Addr {
+		t.Errorf("deployed redis.addr = %q, want the in-cluster Redis service", cfg.Redis.Addr)
+	}
+}
+
+// 매치메이커가 접속하는 Redis Service가 매니페스트에 있는지 확인한다.
+func TestDeployRedisManifestMatchesConfig(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "k8s", "redis.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var services []string
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		var obj struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Ports []struct {
+					Port int `json:"port"`
+				} `json:"ports"`
+			} `json:"spec"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatalf("parse manifest: %v", err)
+		}
+		if obj.Kind == "Service" {
+			for _, p := range obj.Spec.Ports {
+				services = append(services, fmt.Sprintf("%s:%d", obj.Metadata.Name, p.Port))
+			}
+		}
+	}
+	if !slices.Contains(services, "redis:6379") {
+		t.Errorf("redis services = %v, want redis:6379 (deploy ConfigMap redis.addr)", services)
 	}
 }
 
