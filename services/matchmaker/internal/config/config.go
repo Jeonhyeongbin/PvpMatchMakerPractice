@@ -21,14 +21,23 @@ type Config struct {
 	// /healthz, /metrics를 여는 HTTP 주소.
 	HTTPAddr    string            `json:"httpAddr"`
 	Matchmaking MatchmakingConfig `json:"matchmaking"`
+	Redis       RedisConfig       `json:"redis"`
 	Allocation  AllocationConfig  `json:"allocation"`
 	Routing     RoutingConfig     `json:"routing"`
 }
 
+// RedisConfig는 티켓과 대기열을 두는 Redis 연결 설정이다.
+// 비밀번호는 파일에 적지 않고 환경 변수 REDIS_PASSWORD로 받는다.
+type RedisConfig struct {
+	Addr string `json:"addr"`
+	DB   int    `json:"db"`
+}
+
 type MatchmakingConfig struct {
-	TickInterval      Duration                  `json:"tickInterval"`
-	QueueTimeout      Duration                  `json:"queueTimeout"`
-	IdleTimeout       Duration                  `json:"idleTimeout"`
+	TickInterval Duration `json:"tickInterval"`
+	QueueTimeout Duration `json:"queueTimeout"`
+	IdleTimeout  Duration `json:"idleTimeout"`
+	// 끝난 티켓을 조회용으로 보관하는 시간. Redis EXPIRE로 지우므로 1초 단위다.
 	TicketRetention   Duration                  `json:"ticketRetention"`
 	AllocationTimeout Duration                  `json:"allocationTimeout"`
 	NoCapacityBackoff Duration                  `json:"noCapacityBackoff"`
@@ -99,6 +108,7 @@ func Default() Config {
 			AllocationTimeout: Duration(10 * time.Second),
 			NoCapacityBackoff: Duration(2 * time.Second),
 		},
+		Redis: RedisConfig{Addr: "127.0.0.1:6379"},
 		Allocation: AllocationConfig{
 			Mode:      AllocatorFake,
 			Namespace: "default",
@@ -137,6 +147,12 @@ func (c Config) Validate() error {
 	if err := c.MatchmakingOptions().Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("matchmaking: %w", err))
 	}
+	if time.Duration(c.Matchmaking.TicketRetention) < time.Second {
+		errs = append(errs, errors.New("matchmaking.ticketRetention must be at least 1s"))
+	}
+	if strings.TrimSpace(c.Redis.Addr) == "" {
+		errs = append(errs, errors.New("redis.addr is required"))
+	}
 	switch c.Allocation.Mode {
 	case AllocatorFake, AllocatorAgones:
 	default:
@@ -173,7 +189,6 @@ func (c Config) MatchmakingOptions() matchmaking.Options {
 		TickInterval:      time.Duration(m.TickInterval),
 		QueueTimeout:      time.Duration(m.QueueTimeout),
 		IdleTimeout:       time.Duration(m.IdleTimeout),
-		TicketRetention:   time.Duration(m.TicketRetention),
 		AllocationTimeout: time.Duration(m.AllocationTimeout),
 		NoCapacityBackoff: time.Duration(m.NoCapacityBackoff),
 		GameModes:         modes,

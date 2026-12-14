@@ -17,7 +17,7 @@ local member = string.rep('0', 20 - #digits) .. digits .. ':' .. ARGV[1]
 
 redis.call('HSET', KEYS[2],
   'id', ARGV[1], 'player', ARGV[2], 'mode', ARGV[3], 'status', 'Queued',
-  'created', ARGV[4], 'lastSeen', ARGV[4], 'seq', seq, 'member', member)
+  'created', ARGV[4], 'lastSeen', ARGV[4], 'member', member)
 redis.call('SET', KEYS[1], ARGV[1]) -- SET은 이전 티켓 때 걸린 EXPIRE도 없앤다.
 redis.call('ZADD', KEYS[3], ARGV[4], member)
 return {1, seq}

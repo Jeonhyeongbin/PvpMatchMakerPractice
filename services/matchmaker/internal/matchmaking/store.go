@@ -2,116 +2,251 @@ package matchmaking
 
 import (
 	"context"
-	"sync"
+	_ "embed"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-// Store는 인메모리 티켓 저장소다. 같은 티켓을 두 가지 키로 빠르게 찾도록 맵을 두 개 둔다.
-// 두 맵은 같은 *Ticket을 가리킬 뿐이라 티켓이 두 벌로 복사되지는 않는다 (DB의 기본 키와 색인).
-// 단일 인스턴스 전제이며, 수평 확장(M3)에서는 Redis 구현으로 바꾼다.
+// Redis 키 이름. lua/lib.lua와 lua/try_add.lua 안의 이름과 같아야 한다.
+const (
+	keyTicket = "mm:ticket:" // Hash: 티켓 필드
+	keyPlayer = "mm:player:" // String: 그 플레이어의 가장 최근 티켓 ID
+	keyQueue  = "mm:queue:"  // Sorted Set: 게임 모드의 Queued 티켓. 점수는 생성 시각(ms)
+	keySeq    = "mm:seq"     // String: 티켓 순번 카운터. 같은 시각 티켓의 순서를 정한다
+)
+
+// Lua 스크립트. 각 스크립트 앞에 공통 함수(lib.lua)를 붙여 하나로 실행한다.
+// redis.NewScript는 내용의 SHA1만 미리 계산한다. Run은 EVALSHA로 보내고,
+// Redis에 아직 없으면(NOSCRIPT) 스크립트 전체를 EVAL로 보낸다.
+var (
+	//go:embed lua/lib.lua
+	luaLib string
+	//go:embed lua/try_add.lua
+	luaTryAdd string
+	//go:embed lua/transition.lua
+	luaTransition string
+	//go:embed lua/assign.lua
+	luaAssign string
+	//go:embed lua/expire_if_idle.lua
+	luaExpireIfIdle string
+	//go:embed lua/touch.lua
+	luaTouch string
+
+	scriptTryAdd       = redis.NewScript(luaLib + luaTryAdd)
+	scriptTransition   = redis.NewScript(luaLib + luaTransition)
+	scriptAssign       = redis.NewScript(luaLib + luaAssign)
+	scriptExpireIfIdle = redis.NewScript(luaLib + luaExpireIfIdle)
+	scriptTouch        = redis.NewScript(luaLib + luaTouch)
+)
+
+// Store는 티켓과 대기열을 Redis에 두는 저장소다. 여러 매치메이커 인스턴스가 같은 Redis를 함께 쓸 수 있다.
 //
-// 끝난 티켓도 TicketRetention 동안 두 맵에 그대로 남는다. 클라이언트가 GetTicket으로 결과를
-// 받아 가야 하기 때문이다. 보관 기간이 지나면 PurgeCompletedBefore가 두 맵에서 함께 지운다.
+// 상태를 바꾸는 메서드는 모두 Lua 스크립트 하나로 실행된다. Redis는 스크립트 하나를 끝까지 실행한 뒤에야
+// 다른 명령을 받으므로, "상태 확인 → 변경 → 대기열 고치기"가 다른 요청과 섞이지 않는다.
+// 대기열은 상태의 색인이다. Queued 티켓만 대기열에 있고, 상태를 바꾸는 스크립트가 대기열도 함께 고친다.
 //
-// 잠금 순서: Store.mu를 잡은 채 Ticket의 잠금을 잡을 수 있지만, 반대 방향은 없다.
+// 끝난 티켓은 보관 기간(retention)이 지나면 Redis가 EXPIRE로 지운다.
+// 시각은 밀리초로 저장한다. Lua의 숫자는 double이라 나노초를 정확히 담지 못한다.
 //
-// 메서드는 모두 ctx를 받고 error를 돌려준다. 메모리 구현은 ctx를 쓰지 않고, 오류는
-// ErrTicketNotFound만 낸다. Redis 구현에서는 ctx로 호출을 끊고, 네트워크 오류도 돌려준다.
+// Get과 Queued가 돌려주는 티켓은 읽은 시점의 사본이다. 바꿔도 Redis에는 반영되지 않는다.
 type Store struct {
-	mu         sync.Mutex
-	byTicketID map[string]*Ticket // 티켓 ID → 티켓. GetTicket, CancelTicket이 쓴다.
-	byPlayerID map[string]*Ticket // 플레이어 ID → 그 플레이어의 가장 최근 티켓 하나. 중복 티켓 검사에 쓴다.
+	rdb       redis.UniversalClient
+	retention time.Duration
 }
 
-func NewStore() *Store {
-	return &Store{
-		byTicketID: make(map[string]*Ticket),
-		byPlayerID: make(map[string]*Ticket),
-	}
+func NewStore(rdb redis.UniversalClient, retention time.Duration) *Store {
+	return &Store{rdb: rdb, retention: retention}
 }
 
-// TryAdd는 플레이어에게 진행 중인 티켓이 없을 때만 티켓을 저장한다.
+// retentionSeconds는 EXPIRE에 넘길 보관 기간(초)이다. 0 이하로 내려가지 않게 한다.
+func (s *Store) retentionSeconds() int64 {
+	return max(int64(s.retention/time.Second), 1)
+}
+
+// TryAdd는 플레이어에게 진행 중인 티켓이 없을 때만 티켓을 저장하고 대기열에 넣는다.
 // 이미 진행 중인 티켓이 있으면 그 티켓과 false를 돌려준다.
-// 플레이어의 이전 티켓이 끝난 상태로 남아 있으면 새 티켓으로 덮어쓴다.
-func (s *Store) TryAdd(_ context.Context, t *Ticket) (existing *Ticket, ok bool, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if current, found := s.byPlayerID[t.PlayerID]; found && current.IsActive() {
-		return current, false, nil
+func (s *Store) TryAdd(ctx context.Context, t *Ticket) (existing *Ticket, ok bool, err error) {
+	keys := []string{keyPlayer + t.PlayerID, keyTicket + t.ID, keyQueue + t.GameMode, keySeq}
+	res, err := scriptTryAdd.Run(ctx, s.rdb, keys, t.ID, t.PlayerID, t.GameMode, t.CreatedAt.UnixMilli()).Slice()
+	if err != nil {
+		return nil, false, fmt.Errorf("redis try add ticket %s: %w", t.ID, err)
 	}
-	s.byPlayerID[t.PlayerID] = t
-	s.byTicketID[t.ID] = t
+	if res[0].(int64) == 0 {
+		existing, err := s.Get(ctx, res[1].(string))
+		if err != nil {
+			return nil, false, fmt.Errorf("redis get active ticket of player %s: %w", t.PlayerID, err)
+		}
+		return existing, false, nil
+	}
 	return nil, true, nil
 }
 
-// Get은 티켓을 찾아 돌려준다. 없으면 ErrTicketNotFound.
-func (s *Store) Get(_ context.Context, id string) (*Ticket, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t, ok := s.byTicketID[id]
-	if !ok {
+// Get은 티켓을 읽어 돌려준다. 없으면 ErrTicketNotFound.
+func (s *Store) Get(ctx context.Context, id string) (*Ticket, error) {
+	h, err := s.rdb.HGetAll(ctx, keyTicket+id).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redis get ticket %s: %w", id, err)
+	}
+	if len(h) == 0 {
 		return nil, ErrTicketNotFound
 	}
-	return t, nil
+	return ticketFromHash(h)
 }
 
-// Touch는 티켓의 하트비트(마지막 조회 시각)를 기록한다. 없으면 ErrTicketNotFound.
+// Touch는 티켓의 하트비트(마지막 조회 시각)를 기록한다. 끝난 티켓은 갱신하지 않는다. 없으면 ErrTicketNotFound.
 func (s *Store) Touch(ctx context.Context, id string, now time.Time) error {
-	t, err := s.Get(ctx, id)
+	res, err := scriptTouch.Run(ctx, s.rdb, []string{keyTicket + id}, now.UnixMilli()).Int64()
 	if err != nil {
-		return err
+		return fmt.Errorf("redis touch ticket %s: %w", id, err)
 	}
-	t.touch(now)
+	if res == -1 {
+		return ErrTicketNotFound
+	}
 	return nil
 }
 
 // Transition은 티켓 상태가 from일 때만 to로 바꾸고, 성공 여부와 지금 상태를 돌려준다.
-// 티켓을 받아 간 쪽이 직접 바꾸지 않고 이 메서드를 거치게 해서, Redis 구현으로 바꿔 끼울 수 있게 한다.
-// 없으면 ErrTicketNotFound.
+// 대기열도 같은 스크립트 안에서 고친다. 없으면 ErrTicketNotFound.
 func (s *Store) Transition(ctx context.Context, id string, from, to Status, now time.Time) (bool, Status, error) {
-	t, err := s.Get(ctx, id)
+	res, err := scriptTransition.Run(ctx, s.rdb, []string{keyTicket + id},
+		from.String(), to.String(), now.UnixMilli(), s.retentionSeconds()).Slice()
 	if err != nil {
-		return false, 0, err
+		return false, 0, fmt.Errorf("redis transition ticket %s: %w", id, err)
 	}
-	ok, current := t.tryTransition(from, to, now)
-	return ok, current, nil
+	switch res[0].(int64) {
+	case -1:
+		return false, 0, ErrTicketNotFound
+	case 0:
+		current, err := parseStatus(res[1].(string))
+		return false, current, err
+	default:
+		return true, to, nil
+	}
 }
 
 // Assign은 할당 중인 티켓에 접속 정보를 기록하고 Matched로 바꾼다. 없으면 ErrTicketNotFound.
-// 주소와 상태를 한 번에 바꿔야 해서 Transition과 따로 둔다.
 func (s *Store) Assign(ctx context.Context, id string, a Assignment, now time.Time) (bool, error) {
-	t, err := s.Get(ctx, id)
+	res, err := scriptAssign.Run(ctx, s.rdb, []string{keyTicket + id},
+		a.MatchID, a.Host, a.Port, a.RoutingToken, a.GameServerName, now.UnixMilli(), s.retentionSeconds()).Int64()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("redis assign ticket %s: %w", id, err)
 	}
-	return t.tryAssign(a, now), nil
+	if res == -1 {
+		return false, ErrTicketNotFound
+	}
+	return res == 1, nil
 }
 
-// ExpireIfIdle은 idleSince 전부터 조회(하트비트)가 없는 대기 티켓을 Expired로 바꾼다. 없으면 ErrTicketNotFound.
-// 상태와 마지막 조회 시각을 한 번에 확인해야 해서 Transition과 따로 둔다.
+// ExpireIfIdle은 idleSince 전부터 조회가 없는 대기 티켓을 Expired로 바꾸고 대기열에서 뺀다. 없으면 ErrTicketNotFound.
 func (s *Store) ExpireIfIdle(ctx context.Context, id string, idleSince, now time.Time) (bool, error) {
-	t, err := s.Get(ctx, id)
+	res, err := scriptExpireIfIdle.Run(ctx, s.rdb, []string{keyTicket + id},
+		idleSince.UnixMilli(), now.UnixMilli(), s.retentionSeconds()).Int64()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("redis expire idle ticket %s: %w", id, err)
 	}
-	return t.tryExpireIfIdle(idleSince, now), nil
+	if res == -1 {
+		return false, ErrTicketNotFound
+	}
+	return res == 1, nil
 }
 
-// PurgeCompletedBefore는 cutoff 전에 끝난 티켓을 두 맵에서 함께 지우고 지운 개수를 돌려준다.
-func (s *Store) PurgeCompletedBefore(_ context.Context, cutoff time.Time) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	removed := 0
-	for id, t := range s.byTicketID {
-		if at, done := t.CompletedAt(); done && at.Before(cutoff) {
-			delete(s.byTicketID, id)
-			// 플레이어가 그사이 새 티켓을 만들었다면 byPlayerID에는 새 티켓이 들어 있다.
-			// 지우려는 티켓이 그대로 들어 있을 때만 지운다.
-			if s.byPlayerID[t.PlayerID] == t {
-				delete(s.byPlayerID, t.PlayerID)
-			}
-			removed++
+// Queued는 게임 모드의 대기 티켓을 대기열 순서(생성 시각, 같으면 만든 순서)로 돌려준다.
+// 대기열에서 ID를 읽은 뒤 티켓을 파이프라인으로 한 번에 읽는다. 두 읽기 사이에 상태가 바뀐 티켓은
+// Queued가 아닌 상태로 들어 있을 수 있다. 엔진은 Transition으로 다시 확인하므로 문제없다.
+func (s *Store) Queued(ctx context.Context, gameMode string) ([]*Ticket, error) {
+	members, err := s.rdb.ZRange(ctx, keyQueue+gameMode, 0, -1).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redis read %s queue: %w", gameMode, err)
+	}
+	if len(members) == 0 {
+		return nil, nil
+	}
+
+	pipe := s.rdb.Pipeline()
+	cmds := make([]*redis.MapStringStringCmd, len(members))
+	for i, m := range members {
+		cmds[i] = pipe.HGetAll(ctx, keyTicket+memberTicketID(m))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, fmt.Errorf("redis read %s queue tickets: %w", gameMode, err)
+	}
+
+	out := make([]*Ticket, 0, len(members))
+	for _, cmd := range cmds {
+		h := cmd.Val()
+		if len(h) == 0 {
+			continue // 읽는 사이에 지워졌다.
+		}
+		t, err := ticketFromHash(h)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// memberTicketID는 대기열 멤버("순번:티켓ID")에서 티켓 ID를 꺼낸다.
+func memberTicketID(member string) string {
+	_, id, _ := strings.Cut(member, ":")
+	return id
+}
+
+// ticketFromHash는 Redis Hash를 Ticket으로 바꾼다.
+func ticketFromHash(h map[string]string) (*Ticket, error) {
+	var errs []error
+	millis := func(field string) time.Time {
+		v, ok := h[field]
+		if !ok {
+			return time.Time{}
+		}
+		ms, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("field %s: %w", field, err))
+		}
+		return time.UnixMilli(ms).UTC()
+	}
+
+	t := &Ticket{
+		ID:        h["id"],
+		PlayerID:  h["player"],
+		GameMode:  h["mode"],
+		CreatedAt: millis("created"),
+	}
+	var err error
+	t.status, err = parseStatus(h["status"])
+	if err != nil {
+		errs = append(errs, err)
+	}
+	t.lastSeen = millis("lastSeen")
+	t.completedAt = millis("completed")
+	t.failureReason = h["reason"]
+	if t.status == StatusMatched {
+		port, err := strconv.Atoi(h["port"])
+		if err != nil {
+			errs = append(errs, fmt.Errorf("field port: %w", err))
+		}
+		t.assignment = &Assignment{
+			MatchID: h["match"], Host: h["host"], Port: port, RoutingToken: h["token"], GameServerName: h["gs"],
 		}
 	}
-	return removed, nil
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("decode ticket %s: %w", h["id"], err)
+	}
+	return t, nil
+}
+
+// parseStatus는 상태 이름("Queued" 등)을 Status로 바꾼다.
+func parseStatus(name string) (Status, error) {
+	for i, n := range statusNames {
+		if n == name {
+			return Status(i), nil
+		}
+	}
+	return 0, fmt.Errorf("unknown ticket status %q", name)
 }

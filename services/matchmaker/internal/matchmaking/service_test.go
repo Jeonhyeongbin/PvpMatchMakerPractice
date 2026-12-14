@@ -39,7 +39,7 @@ func TestPlayerCannotHoldTwoActiveTickets(t *testing.T) {
 	if !errors.As(err, &queued) {
 		t.Fatalf("err = %v, want AlreadyQueuedError", err)
 	}
-	if queued.Existing != first {
+	if queued.Existing == nil || queued.Existing.ID != first.ID {
 		t.Errorf("existing ticket = %s, want %s", queued.Existing.ID, first.ID)
 	}
 }
@@ -52,7 +52,7 @@ func TestCancelRemovesTicketFromQueueAndFreesPlayer(t *testing.T) {
 	if err := h.svc.Cancel(ctx, tk.ID); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, StatusCancelled, tk)
+	h.assertStatus(StatusCancelled, tk)
 	if n := h.queueLen(); n != 0 {
 		t.Errorf("queue length = %d, want 0", n)
 	}
@@ -73,7 +73,7 @@ func TestCancelIsIdempotent(t *testing.T) {
 	if err := h.svc.Cancel(ctx, a.ID); err != nil {
 		t.Errorf("second cancel = %v, want success", err)
 	}
-	assertStatus(t, StatusCancelled, a)
+	h.assertStatus(StatusCancelled, a)
 	if n := h.queueLen(); n != 0 {
 		t.Errorf("queue length = %d, want 0", n)
 	}
@@ -100,20 +100,18 @@ func TestCancelUnknownTicketReturnsNotFound(t *testing.T) {
 }
 
 func TestTicketCancelledWhileTakenFromQueueIsDroppedFromMatch(t *testing.T) {
-	ctx := t.Context()
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 3})
 	a, b, c := h.enqueue("a"), h.enqueue("b"), h.enqueue("c")
 
-	// 큐에서 빠진 뒤 할당 직전에 취소되는 경합을 흉내낸다.
-	// 대기열에는 그대로 두고 상태만 바꿔서, 엔진이 꺼낸 뒤에야 취소를 알게 한다.
-	if ok, _, _ := h.store.Transition(ctx, c.ID, StatusQueued, StatusCancelled, h.clock.Now()); !ok {
-		t.Fatal("cancel should succeed while queued")
-	}
+	// 엔진이 대기열을 읽은 직후, 할당을 시작하기 전에 취소되는 경합을 흉내낸다.
+	// 정상 취소는 대기열에서도 빼므로, Redis의 상태 필드만 직접 바꿔 "읽은 명단에는 있는데 이미 취소된" 상태를 만든다.
+	// 엔진은 c까지 세 명으로 매치를 고르지만, Queued → Allocating 전이가 실패해 c를 빼고 할당한다.
+	h.redis.HSet(keyTicket+c.ID, "status", StatusCancelled.String())
 
 	h.tick()
 
-	assertStatus(t, StatusMatched, a, b)
-	assertStatus(t, StatusCancelled, c)
+	h.assertStatus(StatusMatched, a, b)
+	h.assertStatus(StatusCancelled, c)
 	if got := h.allocator.Requests()[0].Annotations[PlayersAnnotation]; got != "a,b" {
 		t.Errorf("players annotation = %q, want %q", got, "a,b")
 	}

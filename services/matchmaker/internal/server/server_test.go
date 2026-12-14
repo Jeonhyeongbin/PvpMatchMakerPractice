@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/redis/go-redis/v9"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -45,16 +47,19 @@ func newAPIFixture(t *testing.T) *apiFixture {
 		"elimination": {MinPlayers: 2, MaxPlayers: 8, MaxWait: 20 * time.Second},
 	}
 	opts := matchmaking.Options{
-		TickInterval: time.Second, QueueTimeout: time.Minute, TicketRetention: time.Minute,
+		TickInterval: time.Second, QueueTimeout: time.Minute,
 		AllocationTimeout: time.Second, NoCapacityBackoff: time.Second, GameModes: modes,
 	}
 	log := slog.New(slog.DiscardHandler)
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	store, pool := matchmaking.NewStore(), matchmaking.NewMemoryPool()
+	// 테스트마다 가짜 Redis(miniredis)를 띄운다.
+	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	store := matchmaking.NewStore(rdb, time.Minute)
 	gameModes := matchmaking.NewGameModes(modes)
-	svc := matchmaking.NewService(store, gameModes, pool, matchmaking.SystemClock, m)
-	engine := matchmaking.NewEngine(gameModes, pool, store, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
+	svc := matchmaking.NewService(store, gameModes, matchmaking.SystemClock, m)
+	engine := matchmaking.NewEngine(gameModes, store, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
 		routing.Direct{}, opts, matchmaking.SystemClock, m, log)
 
 	srv, _ := NewGRPCServer(svc, log)

@@ -1,10 +1,6 @@
 package matchmaking
 
-import (
-	"sync"
-	"sync/atomic"
-	"time"
-)
+import "time"
 
 // Status는 티켓의 상태다. Queued와 Allocating만 활성 상태이고 나머지는 끝난 상태다.
 type Status int
@@ -51,20 +47,15 @@ type Snapshot struct {
 	FailureReason string
 }
 
-// Ticket은 매칭 티켓이다. 바깥 코드는 티켓을 읽기만 하고, 상태는 Store의 메서드
-// (Transition, Assign, ExpireIfIdle, Touch)로만 바꾼다. 그래야 Redis 구현으로 바꿔 끼울 수 있다.
-// 메모리 Store는 아래의 소문자 메서드를 불러 이 티켓의 잠금(mu) 안에서 원자적으로 바꾼다.
-// 예를 들어 플레이어 취소와 매칭 엔진의 할당 시작이 동시에 일어나도 하나만 성공한다.
+// Ticket은 매칭 티켓이다. Store에서 읽은 시점의 사본이라, 바꿔도 Redis에는 반영되지 않는다.
+// 상태는 Store의 메서드(Transition, Assign, ExpireIfIdle, Touch)로만 바꾼다.
+// 소문자 필드는 Store가 Redis에서 읽어 채우고, 바깥 코드는 아래 메서드로 읽기만 한다.
 type Ticket struct {
 	ID        string
 	PlayerID  string
 	GameMode  string
 	CreatedAt time.Time
-	// seq는 이 프로세스에서 만든 순서 번호다. 생성 시각이 똑같은 티켓끼리 순서를 정할 때 쓴다.
-	// 만들 때 한 번 정하고 바꾸지 않으므로 잠금 없이 읽어도 된다.
-	seq uint64
 
-	mu          sync.Mutex
 	status      Status
 	completedAt time.Time
 	// lastSeen은 클라이언트가 이 티켓을 마지막으로 조회한 시각이다. 하트비트 역할을 한다.
@@ -73,85 +64,20 @@ type Ticket struct {
 	failureReason string
 }
 
-// ticketSeq는 티켓 순서 번호를 나눠 주는 카운터다. 여러 고루틴이 동시에 티켓을 만들어도
-// atomic이라 번호가 겹치지 않는다.
-var ticketSeq atomic.Uint64
-
+// NewTicket은 저장하기 전의 새 티켓을 만든다. 상태는 Queued로 시작한다.
 func NewTicket(id, playerID, gameMode string, createdAt time.Time) *Ticket {
-	return &Ticket{
-		ID: id, PlayerID: playerID, GameMode: gameMode, CreatedAt: createdAt,
-		seq: ticketSeq.Add(1), lastSeen: createdAt,
-	}
+	return &Ticket{ID: id, PlayerID: playerID, GameMode: gameMode, CreatedAt: createdAt, lastSeen: createdAt}
 }
 
-// queuedBefore는 대기열에서 t가 other보다 앞에 서야 하는지 알려준다.
-// 먼저 만든 티켓이 앞이고, 생성 시각이 똑같으면 먼저 번호를 받은 티켓이 앞이다.
-func (t *Ticket) queuedBefore(other *Ticket) bool {
-	if !t.CreatedAt.Equal(other.CreatedAt) {
-		return t.CreatedAt.Before(other.CreatedAt)
-	}
-	return t.seq < other.seq
-}
-
-// touch는 클라이언트가 살아 있다는 신호(하트비트)를 기록한다. Store.Touch가 쓴다.
-// 끝난 티켓은 더 기다릴 일이 없으므로 갱신하지 않는다.
-func (t *Ticket) touch(now time.Time) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status.Active() && now.After(t.lastSeen) {
-		t.lastSeen = now
-	}
-}
+func (t *Ticket) Status() Status { return t.status }
 
 // LastSeen은 마지막 하트비트 시각을 돌려준다. 하트비트가 없었으면 생성 시각이다.
-func (t *Ticket) LastSeen() time.Time {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.lastSeen
-}
-
-func (t *Ticket) Status() Status {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.status
-}
+func (t *Ticket) LastSeen() time.Time { return t.lastSeen }
 
 // CompletedAt은 끝난 상태가 된 시각을 돌려준다. 아직 활성 상태면 false.
-func (t *Ticket) CompletedAt() (time.Time, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.completedAt, !t.completedAt.IsZero()
-}
-
-func (t *Ticket) IsActive() bool { return t.Status().Active() }
-
-// tryAssign은 할당 중인 티켓에 접속 정보를 기록하고 Matched로 바꾼다. Store.Assign이 쓴다.
-func (t *Ticket) tryAssign(a Assignment, now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status != StatusAllocating {
-		return false
-	}
-	t.assignment = &a
-	t.complete(StatusMatched, now)
-	return true
-}
-
-// tryExpireIfIdle은 idleSince 전부터 하트비트가 없는 대기 티켓을 Expired로 바꾼다. Store.ExpireIfIdle이 쓴다.
-// 확인과 전이를 한 잠금 안에서 하므로, 그 사이에 들어온 조회(touch)를 놓치지 않는다.
-func (t *Ticket) tryExpireIfIdle(idleSince, now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status != StatusQueued || !t.lastSeen.Before(idleSince) {
-		return false
-	}
-	t.complete(StatusExpired, now)
-	return true
-}
+func (t *Ticket) CompletedAt() (time.Time, bool) { return t.completedAt, !t.completedAt.IsZero() }
 
 func (t *Ticket) Snapshot() Snapshot {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	s := Snapshot{
 		ID:            t.ID,
 		PlayerID:      t.PlayerID,
@@ -165,25 +91,4 @@ func (t *Ticket) Snapshot() Snapshot {
 		s.Assignment = &a
 	}
 	return s
-}
-
-// tryTransition은 상태가 from일 때만 to로 바꾼다. 성공 여부와 지금 상태를 돌려준다.
-// 실패하면 바꾸지 않은 지금 상태를 돌려주므로, 부른 쪽이 "이미 그 상태였는지"를 알 수 있다.
-// Store.Transition이 쓴다. Redis 구현에서는 같은 일을 Lua 스크립트가 한다.
-func (t *Ticket) tryTransition(from, to Status, now time.Time) (bool, Status) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.status != from {
-		return false, t.status
-	}
-	t.status = to
-	if !to.Active() { // Cancelled, Expired처럼 끝난 상태로 가면 끝난 시각을 기록한다.
-		t.completedAt = now
-	}
-	return true, to
-}
-
-func (t *Ticket) complete(to Status, now time.Time) {
-	t.status = to
-	t.completedAt = now
 }

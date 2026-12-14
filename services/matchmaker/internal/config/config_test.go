@@ -87,6 +87,14 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 			yaml:    "matchmaking:\n  allocationTimeout: 0s\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
 			wantErr: "allocationTimeout must be positive",
 		},
+		"sub-second ticket retention": {
+			yaml:    "matchmaking:\n  ticketRetention: 500ms\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
+			wantErr: "ticketRetention must be at least 1s",
+		},
+		"empty redis addr": {
+			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nredis:\n  addr: \"\"\n",
+			wantErr: "redis.addr is required",
+		},
 		"numeric duration": {
 			yaml:    "matchmaking:\n  tickInterval: 500\n",
 			wantErr: "duration must be a string",

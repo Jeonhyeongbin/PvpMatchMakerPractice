@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
@@ -92,8 +93,8 @@ type harness struct {
 	clock     *fakeClock
 	allocator *scriptedAllocator
 	store     *Store
+	redis     *miniredis.Miniredis
 	modes     *GameModes
-	pool      *MemoryPool
 	svc       *Service
 	engine    *Engine
 }
@@ -130,7 +131,6 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		TickInterval:      500 * time.Millisecond,
 		QueueTimeout:      120 * time.Second,
 		IdleTimeout:       o.idleTimeout,
-		TicketRetention:   300 * time.Second,
 		AllocationTimeout: o.allocationTimeout,
 		NoCapacityBackoff: 2 * time.Second,
 		GameModes: map[string]GameModeOptions{
@@ -147,13 +147,12 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		t:         t,
 		clock:     &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 		allocator: &scriptedAllocator{hanging: make(chan struct{}, 8)},
-		store:     NewStore(),
 		modes:     NewGameModes(opts.GameModes),
-		pool:      NewMemoryPool(),
 	}
+	h.store, h.redis = newTestStore(t)
 	m := metrics.New(prometheus.NewRegistry())
-	h.svc = NewService(h.store, h.modes, h.pool, h.clock, m)
-	h.engine = NewEngine(h.modes, h.pool, h.store, h.allocator, o.router, opts, h.clock, m, slog.New(slog.DiscardHandler))
+	h.svc = NewService(h.store, h.modes, h.clock, m)
+	h.engine = NewEngine(h.modes, h.store, h.allocator, o.router, opts, h.clock, m, slog.New(slog.DiscardHandler))
 	return h
 }
 
@@ -169,11 +168,20 @@ func (h *harness) enqueue(playerID string) *Ticket {
 // queueLen은 테스트 게임 모드 대기열의 길이다.
 func (h *harness) queueLen() int {
 	h.t.Helper()
-	waiting, err := h.pool.List(h.t.Context(), testMode)
-	if err != nil {
-		h.t.Fatalf("List: %v", err)
-	}
-	return len(waiting)
+	return len(queueIDs(h.t, h.store))
+}
+
+// advance는 엔진의 가짜 시계와 Redis(miniredis)의 시간을 함께 돌린다.
+// 엔진은 가짜 시계를 보고, 끝난 티켓의 보관 기간(EXPIRE)은 Redis 시간으로 흐르기 때문이다.
+func (h *harness) advance(d time.Duration) {
+	h.clock.Advance(d)
+	h.redis.FastForward(d)
+}
+
+// get은 티켓을 Store에서 다시 읽는다. 받아 둔 티켓은 그때의 사본이라 이후의 변화가 보이지 않는다.
+func (h *harness) get(tk *Ticket) *Ticket {
+	h.t.Helper()
+	return getTicket(h.t, h.store, tk.ID)
 }
 
 func (h *harness) tick() {
@@ -183,11 +191,12 @@ func (h *harness) tick() {
 	}
 }
 
-func assertStatus(t *testing.T, want Status, tickets ...*Ticket) {
-	t.Helper()
+// assertStatus는 티켓들의 지금 상태를 Store에서 다시 읽어 확인한다.
+func (h *harness) assertStatus(want Status, tickets ...*Ticket) {
+	h.t.Helper()
 	for _, tk := range tickets {
-		if got := tk.Status(); got != want {
-			t.Errorf("ticket %s (%s): status = %s, want %s", tk.ID, tk.PlayerID, got, want)
+		if got := h.get(tk).Status(); got != want {
+			h.t.Errorf("ticket %s (%s): status = %s, want %s", tk.ID, tk.PlayerID, got, want)
 		}
 	}
 }

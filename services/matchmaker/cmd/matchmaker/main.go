@@ -16,6 +16,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/config"
@@ -27,6 +28,9 @@ import (
 
 // 종료 신호를 받은 뒤 진행 중인 요청을 끝내도록 기다리는 최대 시간.
 const shutdownTimeout = 10 * time.Second
+
+// 시작할 때 Redis에 연결되는지 확인하는 최대 시간.
+const redisPingTimeout = 5 * time.Second
 
 func main() {
 	defaultConfig := os.Getenv("MATCHMAKER_CONFIG")
@@ -63,12 +67,18 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	}
 	router := newRouter(cfg.Routing)
 
+	rdb, err := newRedis(ctx, cfg.Redis)
+	if err != nil {
+		return err
+	}
+	// 매칭 루프와 gRPC 서버를 모두 멈춘 뒤(이 함수가 끝날 때) 닫는다.
+	defer rdb.Close()
+
 	opts := cfg.MatchmakingOptions()
-	store := matchmaking.NewStore()
+	store := matchmaking.NewStore(rdb, time.Duration(cfg.Matchmaking.TicketRetention))
 	modes := matchmaking.NewGameModes(opts.GameModes)
-	pool := matchmaking.NewMemoryPool()
-	svc := matchmaking.NewService(store, modes, pool, matchmaking.SystemClock, m)
-	engine := matchmaking.NewEngine(modes, pool, store, allocator, router, opts, matchmaking.SystemClock, m, log)
+	svc := matchmaking.NewService(store, modes, matchmaking.SystemClock, m)
+	engine := matchmaking.NewEngine(modes, store, allocator, router, opts, matchmaking.SystemClock, m, log)
 
 	grpcServer, health := server.NewGRPCServer(svc, log)
 	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
@@ -97,7 +107,7 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	}()
 
 	log.Info("matchmaker started",
-		"grpc_addr", cfg.GRPCAddr, "http_addr", cfg.HTTPAddr,
+		"grpc_addr", cfg.GRPCAddr, "http_addr", cfg.HTTPAddr, "redis_addr", cfg.Redis.Addr,
 		"allocation", cfg.Allocation.Mode, "routing", cfg.Routing.Mode, "game_modes", len(opts.GameModes))
 
 	var serveErr error
@@ -130,6 +140,22 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 		log.Warn("http shutdown", "err", err)
 	}
 	return serveErr
+}
+
+// newRedis는 Redis 클라이언트를 만들고 연결되는지 확인한다. 연결되지 않으면 시작하지 않는다.
+func newRedis(ctx context.Context, cfg config.RedisConfig) (*redis.Client, error) {
+	rdb := redis.NewClient(&redis.Options{
+		Addr:     cfg.Addr,
+		DB:       cfg.DB,
+		Password: os.Getenv("REDIS_PASSWORD"),
+	})
+	pingCtx, cancel := context.WithTimeout(ctx, redisPingTimeout)
+	defer cancel()
+	if err := rdb.Ping(pingCtx).Err(); err != nil {
+		rdb.Close()
+		return nil, fmt.Errorf("connect redis %s: %w", cfg.Addr, err)
+	}
+	return rdb, nil
 }
 
 func newAllocator(cfg config.AllocationConfig, log *slog.Logger) (allocation.Allocator, error) {
