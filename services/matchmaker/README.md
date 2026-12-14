@@ -9,6 +9,14 @@ M0에서 C#으로 검증한 설계(`v0-csharp` 태그)를 Go로 옮겼다.
 
 ## 실행
 
+티켓과 대기열은 Redis에 둔다. 먼저 Redis를 띄운다. 시작할 때 Redis에 연결되지 않으면 매치메이커는 바로 종료한다.
+
+```powershell
+docker run --rm -p 6379:6379 redis:7
+```
+
+이미 6379 포트를 쓰는 Redis가 있으면 `-p 6380:6379`처럼 다른 포트로 띄우고 설정의 `redis.addr`을 `127.0.0.1:6380`으로 바꾼다. 키는 모두 `mm:`으로 시작한다.
+
 ```powershell
 go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/matchmaker.yaml
 ```
@@ -30,8 +38,9 @@ grpcurl -plaintext -d '{\"player_id\":\"p1\",\"game_mode\":\"elimination\"}' loc
 go test ./...
 ```
 
-- 매칭 엔진, 티켓 서비스, Agones 응답 해석, 설정 검증, gRPC API(메모리 연결 `bufconn`)를 확인한다.
-- 동시성 테스트(같은 플레이어 동시 요청, 취소와 할당 시작 경합)도 들어 있다. 경합 탐지기(`go test -race`)는 cgo가 필요해서 Linux CI([ci.yml](../../.github/workflows/ci.yml))에서 돌린다.
+- 매칭 엔진, 티켓 서비스, Redis 저장소와 Lua 스크립트, Agones 응답 해석, 설정 검증, gRPC API(메모리 연결 `bufconn`)를 확인한다.
+- Redis는 [miniredis](https://github.com/alicebob/miniredis)(프로세스 안에서 도는 가짜 Redis)로 대신하므로 테스트에는 Redis나 Docker가 필요 없다.
+- 동시성 테스트(같은 플레이어 동시 요청, 취소와 할당 시작 경합, 취소와 대기열 되돌리기 경합)도 들어 있다. 경합 탐지기(`go test -race`)는 cgo가 필요해서 Linux CI([ci.yml](../../.github/workflows/ci.yml))에서 돌린다.
 
 ## 설정
 
@@ -41,10 +50,11 @@ go test ./...
 |---|---|
 | `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s) |
 | `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 보고 `EXPIRED` (기본 30s, `0s`면 끔). 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
-| `matchmaking.ticketRetention` | 끝난 티켓을 지우기 전까지 보관하는 시간. 이 시간 안에는 `GetTicket`으로 결과를 볼 수 있다 (기본 300s) |
+| `matchmaking.ticketRetention` | 끝난 티켓을 지우기 전까지 보관하는 시간. 이 시간 안에는 `GetTicket`으로 결과를 볼 수 있다 (기본 300s, 1초 이상). Redis `EXPIRE`로 지운다 |
 | `matchmaking.allocationTimeout` | Agones 할당 호출 한 번을 기다리는 최대 시간 (기본 10s). 넘으면 실패로 보고 플레이어를 대기열로 돌려보낸다. Kubernetes API가 멈춰도 매칭 루프가 함께 멈추지 않게 한다 |
 | `matchmaking.noCapacityBackoff` | 할당에 성공하지 못했을 때 그 모드의 할당을 쉬는 시간 (기본 2s). 빈 서버 없음, 오류, 시간 초과 모두 같다. 실패가 계속되면 `queueTimeout`이 지난 티켓부터 `EXPIRED` |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
+| `redis.addr`, `redis.db` | 티켓과 대기열을 두는 Redis (기본 `127.0.0.1:6379`, DB 0). 비밀번호는 파일에 적지 않고 환경 변수 `REDIS_PASSWORD`로 넘긴다. Redis Cluster는 지원하지 않는다 |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 플레이어별 토큰을 준다 |
 
@@ -53,7 +63,7 @@ go test ./...
 ```
 services/matchmaker/
 ├─ cmd/matchmaker/        진입점: 설정, 의존성 연결, gRPC·HTTP 서버, 정상 종료
-├─ internal/matchmaking/  티켓 상태 전이, 저장소, 게임 모드 설정, 대기열(Pool 인터페이스와 메모리 구현), 매칭 엔진, 티켓 서비스
+├─ internal/matchmaking/  티켓, Redis 저장소(Store, lua/ 스크립트), 게임 모드 설정, 매칭 규칙, 매칭 엔진, 티켓 서비스
 ├─ internal/allocation/   할당기 인터페이스, Fake, Agones(동적 클라이언트)
 ├─ internal/routing/      Direct, Quilkin 토큰 라우팅
 ├─ internal/server/       gRPC 핸들러(검증, 오류 → gRPC 상태), 헬스·지표 HTTP
@@ -115,7 +125,7 @@ QUEUED ──매치 성사──▶ ALLOCATING ──서버 할당 성공──�
 | `FAILED` | 폴링을 멈추고 `failure_reason`을 기록한다. 참가 버튼을 다시 켠다 |
 | `EXPIRED` | 폴링을 멈추고 참가 버튼을 다시 켠다. 다시 참가하면 새 티켓이 생긴다 |
 | `CANCELLED` | 폴링을 멈춘다 |
-| `NOT_FOUND` (404) | 보관 기간이 지나 지워졌거나 매치메이커가 다시 시작된 경우다 (지금은 메모리에만 저장). 폴링을 멈추고 참가 버튼을 다시 켠다 |
+| `NOT_FOUND` (404) | 보관 기간이 지나 지워진 경우다. 폴링을 멈추고 참가 버튼을 다시 켠다 |
 
 ### 3. 취소
 

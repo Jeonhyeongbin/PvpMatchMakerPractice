@@ -40,7 +40,8 @@ gateway/                       API 게이트웨이: HTTP/JSON → 매치메이�
   internal/gateway/            생성된 라우트 연결, 요청 ID·접근 로그·시간 제한, /docs, /readyz
 services/matchmaker/           Go 매치메이커
   cmd/matchmaker/              진입점: 설정, 구현 선택과 연결, 서버 시작, 정상 종료
-  internal/matchmaking/        티켓, Store, GameModes, Pool, Engine, Service
+  internal/matchmaking/        티켓, Store(Redis), GameModes, Engine, Service
+    lua/                       Store의 Lua 스크립트 (go:embed)
   internal/allocation/         Allocator 인터페이스: Fake, Agones
   internal/routing/            Router 인터페이스: Direct, Quilkin
   internal/server/             gRPC 핸들러와 오류 변환, 헬스·지표 HTTP
@@ -51,25 +52,29 @@ deploy/                        Kubernetes 매니페스트
 
 ## 매치메이커 구조 핵심
 
-- gRPC 요청 쪽(`Service`)과 매칭 루프(`Engine`, 0.5초 틱)는 서로 직접 부르지 않고 `Store`와 `Pool`만 함께 쓴다.
-- 바꿔 끼우는 지점은 모두 인터페이스다. 새 구현은 이 경계 뒤에 추가한다.
-  - `Pool`: 대기열. 메서드는 `Add`(넣기), `Remove`(빼기, 실제로 뺀 것만 돌려줌), `List`(생성 순 명단 보기. 시각이 같으면 티켓 생성 번호 순) 세 개뿐이다. 누구를 매칭·만료할지는 Engine이 정한다. 지금은 `MemoryPool`. 다음 후보는 Open Match 2 또는 Redis 구현
+- gRPC 요청 쪽(`Service`)과 매칭 루프(`Engine`, 0.5초 틱)는 서로 직접 부르지 않고 `Store`만 함께 쓴다.
+- `Store`는 티켓과 대기열을 Redis에 둔다. 구현은 이것 하나다(메모리 구현은 없앴다). 키는 `mm:ticket:{id}`(Hash), `mm:player:{playerId}`(진행 중 티켓 ID), `mm:queue:{mode}`(Sorted Set, 점수는 생성 시각 ms), `mm:seq`(순번).
+  - 상태를 바꾸는 메서드(`TryAdd`, `Transition`, `Assign`, `ExpireIfIdle`, `Touch`)는 `lua/`의 스크립트 하나로 실행되어 원자적이다. 취소와 할당 시작이 겹쳐도 하나만 성공한다.
+  - 대기열은 상태의 색인이다. "Queued ⇔ 대기열에 있음"이 늘 성립하도록 상태를 바꾸는 스크립트가 대기열도 함께 고친다. 대기열만 따로 고치는 메서드는 두지 않는다. 엔진은 `Queued`로 읽기만 하고, 꺼내기와 되돌리기는 상태 전이(Queued → Allocating, Allocating → Queued)로 한다.
+  - 같은 시각 티켓은 대기열 멤버 앞의 순번(0으로 채운 20자리)으로 만든 순서를 지킨다. 할당에 실패해 되돌아온 티켓은 원래 자리로 들어간다.
+  - 끝난 티켓과 플레이어 키는 보관 기간(`ticketRetention`, 300s) 뒤 Redis `EXPIRE`로 지워진다. 시각은 밀리초로 저장한다(Lua 숫자는 double).
+  - 스크립트가 티켓 Hash에서 읽은 값으로 키를 만들어서 Redis Cluster는 지원하지 않는다(단일 Redis 또는 Sentinel).
+- `Get`과 `Queued`가 돌려주는 `*Ticket`은 읽은 시점의 사본이다. 서비스와 엔진은 읽기만 하고, 상태는 `Store` 메서드로만 바꾼다.
+- 바꿔 끼우는 지점은 인터페이스다. 새 구현은 이 경계 뒤에 추가한다.
   - `allocation.Allocator`: `Fake` | `Agones`
   - `routing.Router`: `Direct` | `Quilkin`
   - `Clock`: 테스트에서 가짜 시계로 시간을 돌린다
-- 매칭 규칙은 `MatchFunc`(지금은 `FIFOMatch`)라는 순수 함수다. Engine이 `Pool.List`로 대기 티켓을 받아 규칙에 넘기고, 규칙이 고른 매치를 `Pool.Remove`로 꺼낸다. Open Match 2의 MMF 자리다.
-- `Store`는 같은 티켓을 `byTicketID`(조회·취소용)와 `byPlayerID`(플레이어당 진행 중 티켓 하나 검사용) 두 맵으로 찾는다. 끝난 티켓도 보관 기간(`ticketRetention`, 300s) 동안 두 맵에 남고, `PurgeCompletedBefore`가 두 맵에서 함께 지운다.
-- 티켓 상태는 `Store`의 메서드(`Transition`, `Assign`, `ExpireIfIdle`, `Touch`)로만 바꾼다. 서비스와 엔진은 받아 온 `*Ticket`을 읽기만 한다. Redis 구현에서는 받아 온 티켓이 사본이라 직접 바꿔도 저장되지 않기 때문이다. 메모리 Store는 `Ticket`의 소문자 메서드(`tryTransition` 등)를 불러 티켓 잠금 안에서 원자적으로 바꾼다. 취소와 할당 시작이 겹쳐도 하나만 성공한다.
+- 매칭 규칙은 `MatchFunc`(지금은 `FIFOMatch`)라는 순수 함수다. Engine이 `Store.Queued`로 대기 티켓을 받아 규칙에 넘기고, 규칙이 고른 티켓마다 Queued → Allocating 전이로 꺼낸다. 읽은 뒤 취소된 티켓은 전이가 실패해 빠진다. Open Match 2의 MMF 자리다.
 - 도메인 오류는 `matchmaking`에서 sentinel(`ErrXxx`)이나 오류 타입으로 만들고, `server`가 gRPC 상태 코드로 번역한다.
 
 ## Go 규칙
 
-- 단위 테스트는 코드 옆 `_test.go`에 둔다. 외부 환경(Redis, Kubernetes)이 필요한 통합 테스트는 `//go:build integration` 태그를 붙여 분리한다.
+- 단위 테스트는 코드 옆 `_test.go`에 둔다. Redis는 단위 테스트에서 miniredis(프로세스 안의 가짜 Redis)로 대신한다. 실제 Redis나 Kubernetes가 필요한 통합 테스트는 `//go:build integration` 태그를 붙여 분리한다.
 - `ctx context.Context`는 첫 인자로 받고 구조체에 저장하지 않는다. `cancel`은 `defer`로 호출한다.
 - Mutex는 임베딩하지 않고 소문자 `mu` 필드로 둔다. Mutex를 가진 타입은 포인터 리시버로 통일한다.
 - 오래 도는 고루틴에는 `context`로 끝낼 길과 `recover` 안전망을 둔다.
 - 오류는 `fmt.Errorf("어디서: %w", err)`로 감싸고 `errors.Is`/`errors.As`로 구분한다.
-- `.go`, `.proto`, `go.mod`, `go.sum`은 LF로 고정되어 있다(`.gitattributes`).
+- `.go`, `.proto`, `.lua`, `go.mod`, `go.sum`은 LF로 고정되어 있다(`.gitattributes`).
 
 ## 빌드와 테스트
 
@@ -80,6 +85,7 @@ buf lint && buf generate
 ```
 
 - 기본 설정은 Kubernetes 없이 가짜 할당기(`127.0.0.1:7777`)로 뜬다. gRPC 9090, HTTP(`/healthz`, `/metrics`) 8081.
+- 실행하려면 Redis(`redis.addr`, 기본 `127.0.0.1:6379`)가 필요하다. 시작할 때 연결되지 않으면 바로 종료한다. 개발 PC에 다른 용도의 Redis가 있으면 그것을 쓰지 말고 Docker로 따로 띄운다. `go test`는 Redis 없이 돈다.
 - Windows에는 cgo용 gcc가 없어서 `go test -race`는 CI(Linux)가 돌린다. 로컬에서 보려면 WSL에서 돌린다.
 - CI는 proto를 고치고 `buf generate`를 잊으면 실패한다. proto를 바꿨으면 `gen/`도 함께 커밋한다.
 
@@ -90,8 +96,9 @@ buf lint && buf generate
 - M0 완료. C# v0는 `v0-csharp` 태그에만 남아 있다.
 - M2 진행 중: proto 계약, Go 매치메이커, API 게이트웨이 완료. 개발용 인증(JWT)이 남았다.
 - M1(UE 연동)은 엔진 소스 빌드 중.
-- Open Match 2 도입 0, 1단계 완료: 대기열을 `Pool` 인터페이스로, 게임 모드 설정을 `GameModes`로, 매칭 규칙을 순수 함수 `FIFOMatch`로 분리했다. 다음 후보는 M2 게이트웨이, 또는 OM2 2단계(om-core 로컬 실행, Docker 필요). 단계는 로드맵의 "Open Match 2 도입" 절을 따른다.
+- Open Match 2 도입 0, 1단계 완료: 게임 모드 설정을 `GameModes`로, 매칭 규칙을 순수 함수 `FIFOMatch`로 분리했다. 이때 만든 `Pool` 인터페이스는 Redis 이전(R2)에서 없앴다. 다음 후보는 M2 게이트웨이, 또는 OM2 2단계(om-core 로컬 실행, Docker 필요). 단계는 로드맵의 "Open Match 2 도입" 절을 따른다.
 - 하트비트 만료 추가: `GetTicket` 조회가 하트비트다. `idleTimeout`(기본 30s) 동안 조회가 없으면 대기 티켓을 `Expired`로 정리한다. 인증이 생기면 티켓 주인의 조회만 하트비트로 셀지 정한다.
 - 할당 호출에 `allocationTimeout`(기본 10s)을 걸었다. 할당에 성공하지 못하면 이유(빈 서버 없음, 오류, 시간 초과)와 상관없이 대기열의 원래 자리로 돌려보내고 `noCapacityBackoff`만큼 쉰다. 실패가 계속되면 `queueTimeout`에 걸려 `EXPIRED`로 끝난다. 오류 횟수(`maxAllocationErrors`)는 없앴다. 일시적 오류 재시도는 M3의 할당기 재시도가 맡는다. proto의 `FAILED`는 남아 있지만 지금은 이 상태로 가는 경로가 없다.
 - CI(GitHub Actions) 추가.
+- 티켓과 대기열을 Redis로 옮기는 중. R1(`RedisStore`와 Lua 스크립트), R2(엔진·서비스 전환, 메모리 Store·`Pool` 삭제) 완료. 남은 것: R3(Allocating에 갇힌 티켓 정리, Redis 오류 테스트), R4(아키텍처 HTML·로드맵 갱신, `deploy/`에 Redis). R4 전까지는 Kubernetes 배포에 Redis가 없어 매치메이커가 뜨지 않는다. `CreateTicket`의 대기열 넣기 실패 경로가 없어져 `FAILED`로 가는 경로는 하나도 없다.
 - API 게이트웨이 추가: 생성된 grpc-gateway 라우트, 요청 ID(`X-Request-Id` → 메타데이터 `x-request-id`) 전파, 요청별 시간 제한(504), `/docs`(Swagger UI), `/readyz`. 게이트웨이는 매치메이커 `internal`을 import할 수 없어서 생성된 gRPC 인터페이스로만 테스트한다. 다음 작업은 M2 개발용 인증.
