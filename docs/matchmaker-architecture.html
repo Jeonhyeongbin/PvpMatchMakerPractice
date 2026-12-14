@@ -117,13 +117,13 @@ li{margin-bottom:6px}
 
 <header class="band strip">
   <div class="wrap">
-    <h1>매치메이커는 gRPC 요청과 매칭 루프가<br>인메모리 큐 하나를 공유하는 구조다</h1>
-    <p>플레이어는 티켓을 만들고 폴링만 한다. 실제 매칭은 0.5초마다 도는 매칭 루프 고루틴이 큐에서 인원을 꺼내 Agones에 서버를 할당받고, 결과를 티켓에 적어 둔다. 할당 방식(Fake / Agones)과 접속 방식(Direct / Quilkin)은 설정 하나로 바뀐다. Go로 작성했고 코드는 <code style="color:#fff">services/matchmaker</code>에 있다.</p>
+    <h1>매치메이커는 gRPC 요청과 매칭 루프가<br>Redis 하나를 공유하는 구조다</h1>
+    <p>플레이어는 티켓을 만들고 폴링만 한다. 실제 매칭은 0.5초마다 도는 매칭 루프 고루틴이 큐에서 인원을 꺼내 Agones에 서버를 할당받고, 결과를 티켓에 적어 둔다. 티켓과 큐는 Redis에 있어서 매치메이커를 다시 띄워도 남는다. 할당 방식(Fake / Agones)과 접속 방식(Direct / Quilkin)은 설정 하나로 바뀐다. Go로 작성했고 코드는 <code style="color:#fff">services/matchmaker</code>에 있다.</p>
     <div class="figs">
       <div><b>4</b><span>gRPC 메서드</span></div>
       <div><b>6</b><span>티켓 상태</span></div>
       <div><b>2쌍</b><span>교체 가능한 구현</span></div>
-      <div><b>56</b><span>통과한 테스트</span></div>
+      <div><b>66</b><span>통과한 테스트</span></div>
     </div>
   </div>
 </header>
@@ -135,15 +135,15 @@ li{margin-bottom:6px}
 <section class="band" id="arch">
   <div class="wrap">
     <h2>세 줄로 나뉜 구성 요소</h2>
-    <p>위 줄은 gRPC 요청을 처리하는 쪽, 아래 줄은 매칭 루프다. 두 쪽은 서로를 직접 부르지 않고 가운데 줄의 <b>티켓 저장소와 큐</b>만 함께 쓴다. 코발트 선이 매칭 루프의 경로다.</p>
+    <p>위 줄은 gRPC 요청을 처리하는 쪽, 아래 줄은 매칭 루프다. 두 쪽은 서로를 직접 부르지 않고 가운데 줄의 <b>Redis 저장소(Store)</b>만 함께 쓴다. 코발트 선이 매칭 루프의 경로다.</p>
     <figure style="margin:0">
       <div class="diagram">
-        <svg class="wide" viewBox="0 0 1100 540" role="img" aria-label="클라이언트는 API 게이트웨이를 거쳐 gRPC로 server.Matchmaking을 호출하고, 이것이 matchmaking.Service를 거쳐 Store와 Pool에 쓴다. 매칭 루프는 Engine.Run이 Engine.RunOnce를 호출해 큐에서 인원을 꺼내 Router와 Allocator를 거쳐 Agones에 서버를 요청한다">
+        <svg class="wide" viewBox="0 0 1100 540" role="img" aria-label="클라이언트는 API 게이트웨이를 거쳐 gRPC로 server.Matchmaking을 호출하고, 이것이 matchmaking.Service를 거쳐 Redis의 Store에 쓴다. 매칭 루프는 Engine.Run이 Engine.RunOnce를 호출해 Store에서 대기열을 읽고 인원을 꺼내 Router와 Allocator를 거쳐 Agones에 서버를 요청한다">
           <rect class="zn" x="190" y="20" width="900" height="135" rx="6"/>
           <rect class="zn" x="190" y="180" width="900" height="130" rx="6"/>
           <rect class="zn" x="190" y="340" width="900" height="185" rx="6"/>
           <text class="zl" x="202" y="40">요청 경로 · gRPC 핸들러 고루틴</text>
-          <text class="zl" x="202" y="200">공유 상태 · 인메모리 (sync.Mutex)</text>
+          <text class="zl" x="202" y="200">공유 상태 · Redis (바꾸는 일은 Lua 스크립트 하나로)</text>
           <text class="zl" x="202" y="360">매칭 루프 · 별도 고루틴</text>
 
           <rect class="bx ext" x="20" y="22" width="150" height="56" rx="6"/>
@@ -168,13 +168,9 @@ li{margin-bottom:6px}
           <text class="ti" x="980" y="91" text-anchor="middle">metrics.Metrics</text>
           <text class="su" x="980" y="111" text-anchor="middle">GET /metrics → Prometheus</text>
 
-          <rect class="bx" x="480" y="215" width="180" height="72" rx="6"/>
-          <text class="ti" x="570" y="246" text-anchor="middle">Store</text>
-          <text class="su" x="570" y="266" text-anchor="middle">티켓 · 플레이어별 활성 티켓</text>
-
-          <rect class="bx" x="720" y="215" width="200" height="72" rx="6"/>
-          <text class="ti" x="820" y="246" text-anchor="middle">Pool</text>
-          <text class="su" x="820" y="266" text-anchor="middle">대기열 인터페이스 · MemoryPool</text>
+          <rect class="bx" x="480" y="215" width="440" height="72" rx="6"/>
+          <text class="ti" x="700" y="246" text-anchor="middle">Store · Redis</text>
+          <text class="su" x="700" y="266" text-anchor="middle">티켓 Hash · 플레이어별 진행 중 티켓 · 모드별 대기열 · 끝난 티켓은 EXPIRE</text>
 
           <rect class="bx" x="215" y="400" width="200" height="72" rx="6"/>
           <text class="ti" x="315" y="431" text-anchor="middle">Engine.Run</text>
@@ -202,18 +198,16 @@ li{margin-bottom:6px}
           <line class="ar" x1="415" y1="96" x2="478" y2="96" marker-end="url(#m)"/>
           <text class="lb" x="447" y="87" text-anchor="middle">호출</text>
           <line class="ar" x1="570" y1="132" x2="570" y2="213" marker-end="url(#m)"/>
-          <text class="lb" x="580" y="177">TryAdd · Get</text>
-          <line class="ar" x1="660" y1="118" x2="770" y2="213" marker-end="url(#m)"/>
-          <text class="lb" x="730" y="160">Add · Remove</text>
+          <text class="lb" x="580" y="177">TryAdd · Get · Touch · Transition</text>
           <line class="ar" x1="660" y1="96" x2="888" y2="96" marker-end="url(#m)"/>
           <text class="lb" x="775" y="87" text-anchor="middle">생성 · 완료 수 기록</text>
 
           <line class="arc" x1="415" y1="436" x2="478" y2="436" marker-end="url(#mc)"/>
           <text class="lbc" x="447" y="427" text-anchor="middle">틱</text>
           <line class="arc" x1="570" y1="400" x2="570" y2="289" marker-end="url(#mc)"/>
-          <text class="lbc" x="580" y="332">Purge</text>
+          <text class="lbc" x="580" y="332">Transition · Assign</text>
           <line class="arc" x1="640" y1="400" x2="790" y2="289" marker-end="url(#mc)"/>
-          <text class="lbc" x="726" y="330">List · Remove · Add</text>
+          <text class="lbc" x="726" y="330">Queued (읽기만)</text>
           <line class="arc" x1="660" y1="420" x2="728" y2="406" marker-end="url(#mc)"/>
           <text class="lbc" x="694" y="398" text-anchor="middle">Prepare</text>
           <line class="arc" x1="660" y1="452" x2="728" y2="480" marker-end="url(#mc)"/>
@@ -241,7 +235,8 @@ li{margin-bottom:6px}
 <section class="band" id="states">
   <div class="wrap">
     <h2>티켓은 여섯 상태 중 하나이고, 전이는 원자적이다</h2>
-    <p>상태는 <code>Store</code>의 메서드(<code>Transition</code>, <code>Assign</code>, <code>ExpireIfIdle</code>)로만 바뀐다. 서비스와 엔진은 받아 온 티켓을 읽기만 한다. 메모리 Store는 티켓의 <code>sync.Mutex</code> 안에서 "지금 상태가 X일 때만 Y로"를 확인하므로, 두 고루틴이 같은 티켓을 동시에 바꾸려 해도 하나만 성공한다. Redis 구현에서는 Lua 스크립트가 같은 확인을 한다.</p>
+    <p>상태는 <code>Store</code>의 메서드(<code>Transition</code>, <code>Assign</code>, <code>ExpireIfIdle</code>)로만 바뀐다. 서비스와 엔진이 받아 온 티켓은 Redis에서 읽은 사본이라 읽기만 한다. 각 메서드는 Redis에서 Lua 스크립트 하나로 실행된다. Redis는 스크립트 하나를 끝까지 실행한 뒤에야 다음 명령을 받으므로, "지금 상태가 X일 때만 Y로"를 확인하고 바꾸는 사이에 다른 요청이 끼어들지 못한다. 두 고루틴이든 두 매치메이커 프로세스든 같은 티켓을 동시에 바꾸려 하면 하나만 성공한다.</p>
+    <p>대기열은 상태의 색인이다. Queued인 티켓만 대기열에 있고, Queued에서 나가거나 들어오는 전이가 같은 스크립트 안에서 대기열도 고친다. 그래서 상태와 대기열이 어긋나는 순간이 없다.</p>
     <figure style="margin:0">
       <div class="diagram">
         <svg class="mid" viewBox="0 0 1080 320" role="img" aria-label="Queued에서 할당 시작 시 Allocating, 할당 성공이면 Matched, 할당에 실패하면 이유와 상관없이 다시 Queued로 돌아가고, Queued에서 CancelTicket이면 Cancelled, 시간 초과면 Expired">
@@ -268,34 +263,37 @@ li{margin-bottom:6px}
           <text class="lbw" x="510" y="300" text-anchor="middle">할당 실패(용량 부족 · 오류 · 시간 초과): 생성 순 원래 자리로</text>
         </svg>
       </div>
-      <figcaption>점선 상자(Cancelled, Expired)와 Matched가 끝난 상태다. 할당 실패가 계속되면 대기 120초가 지나 Expired로 끝난다. proto에는 Failed 상태도 있지만 지금은 이 상태로 가는 경로가 없다. 끝나면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남는다. API에서는 <code>TICKET_STATUS_QUEUED</code>처럼 proto enum 이름으로 보인다.</figcaption>
+      <figcaption>점선 상자(Cancelled, Expired)와 Matched가 끝난 상태다. 할당 실패가 계속되면 대기 120초가 지나 Expired로 끝난다. proto에는 Failed 상태도 있지만 지금은 이 상태로 가는 경로가 없다. 끝나면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남고, 그 뒤에는 Redis가 <code>EXPIRE</code>로 지운다. API에서는 <code>TICKET_STATUS_QUEUED</code>처럼 proto enum 이름으로 보인다.</figcaption>
     </figure>
     <div class="cols" style="margin-top:22px">
       <table class="stack">
         <thead><tr><th>전이</th><th>Store 메서드</th><th>누가 호출하나</th></tr></thead>
         <tbody>
-          <tr><td class="nw">Queued → Allocating</td><td><code>Transition</code></td><td>엔진 (큐에서 꺼낸 직후)</td></tr>
+          <tr><td class="nw">Queued → Allocating</td><td><code>Transition</code></td><td>엔진 (매치로 고른 직후. 대기열에서도 빠진다)</td></tr>
           <tr><td class="nw">Allocating → Matched</td><td><code>Assign</code></td><td>엔진 (할당 성공, 접속 정보도 함께 기록)</td></tr>
-          <tr><td class="nw">Allocating → Queued</td><td><code>Transition</code></td><td>엔진 (할당 실패: 용량 부족, 오류, 시간 초과)</td></tr>
+          <tr><td class="nw">Allocating → Queued</td><td><code>Transition</code></td><td>엔진 (할당 실패: 용량 부족, 오류, 시간 초과. 대기열의 원래 자리로 들어간다)</td></tr>
           <tr><td class="nw">Queued → Cancelled</td><td><code>Transition</code></td><td>Service (CancelTicket)</td></tr>
           <tr><td class="nw">Queued → Expired</td><td><code>Transition</code></td><td>엔진 (대기 120초 초과)</td></tr>
           <tr><td class="nw">Queued → Expired</td><td><code>ExpireIfIdle</code></td><td>엔진 (조회가 30초 넘게 끊김)</td></tr>
         </tbody>
       </table>
-      <div class="code"><span class="file">internal/matchmaking/ticket.go</span><button class="cp" type="button">복사</button><pre><code><span class="cm">// 서비스와 엔진은 티켓을 직접 바꾸지 않고 Store.Transition을 부른다.</span>
-<span class="cm">// 메모리 Store는 이 메서드로 티켓 잠금 안에서 바꾼다. Redis 구현에서는 Lua 스크립트가 같은 일을 한다.</span>
-<span class="kw">func</span> (t *Ticket) tryTransition(from, to Status, now time.Time) (bool, Status) {
-	t.mu.Lock()
-	<span class="kw">defer</span> t.mu.Unlock()
-	<span class="kw">if</span> t.status != from {
-		<span class="kw">return</span> false, t.status
-	}
-	t.status = to
-	<span class="kw">if</span> !to.Active() {
-		t.completedAt = now
-	}
-	<span class="kw">return</span> true, to
-}</code></pre></div>
+      <div class="code"><span class="file">internal/matchmaking/lua/transition.lua</span><button class="cp" type="button">복사</button><pre><code><span class="cm">-- Store.Transition이 실행한다. 끝날 때까지 다른 명령이 끼어들지 못한다.</span>
+<span class="kw">local</span> current = redis.call('HGET', KEYS[1], 'status')
+<span class="kw">if not</span> current <span class="kw">then return</span> {-1, ''} <span class="kw">end</span>          <span class="cm">-- 티켓 없음</span>
+<span class="kw">if</span> current ~= ARGV[1] <span class="kw">then return</span> {0, current} <span class="kw">end</span> <span class="cm">-- 지금 상태가 from이 아님</span>
+
+redis.call('HSET', KEYS[1], 'status', ARGV[2])
+<span class="kw">local</span> member = redis.call('HGET', KEYS[1], 'member')
+<span class="kw">if</span> ARGV[1] == 'Queued' <span class="kw">then</span> <span class="cm">-- 대기열에서 나감</span>
+  redis.call('ZREM', queue_key(KEYS[1]), member)
+<span class="kw">end</span>
+<span class="kw">if</span> ARGV[2] == 'Queued' <span class="kw">then</span> <span class="cm">-- 원래 자리(생성 시각)로 돌아옴</span>
+  redis.call('ZADD', queue_key(KEYS[1]), redis.call('HGET', KEYS[1], 'created'), member)
+<span class="kw">end</span>
+<span class="kw">if not</span> is_active(ARGV[2]) <span class="kw">then</span>
+  complete(KEYS[1], ARGV[3], ARGV[4]) <span class="cm">-- 끝난 시각 기록 + EXPIRE</span>
+<span class="kw">end</span>
+<span class="kw">return</span> {1, ARGV[2]}</code></pre></div>
     </div>
   </div>
 </section>
@@ -303,7 +301,7 @@ li{margin-bottom:6px}
 <section class="band alt" id="rules">
   <div class="wrap">
     <h2>매치는 "꽉 찼거나, 충분히 기다렸거나" 둘 중 하나일 때 만들어진다</h2>
-    <p>매칭 규칙 함수 <code>FIFOMatch</code>가 판단한다. 대기열을 바꾸지 않는 순수 함수라서, 엔진이 <code>Pool.List</code>로 받은 대기 티켓을 넘기면 묶을 매치 목록만 돌려준다. Open Match 2의 MMF에 해당한다. 아래 예시는 기본 설정인 minPlayers 2, maxPlayers 8, maxWait 20s 기준이고, 원 안의 숫자는 대기한 초다.</p>
+    <p>매칭 규칙 함수 <code>FIFOMatch</code>가 판단한다. 대기열을 바꾸지 않는 순수 함수라서, 엔진이 <code>Store.Queued</code>로 읽은 대기 티켓을 넘기면 묶을 매치 목록만 돌려준다. Open Match 2의 MMF에 해당한다. 아래 예시는 기본 설정인 minPlayers 2, maxPlayers 8, maxWait 20s 기준이고, 원 안의 숫자는 대기한 초다.</p>
     <div class="rules">
       <div class="rule">
         <div class="q"><i class="take">31</i><i class="take">28</i><i class="take">25</i><i class="take">19</i><i class="take">12</i><i class="take">8</i><i class="take">4</i><i class="take">1</i><i>0</i></div>
@@ -474,26 +472,26 @@ matches := e.match(mode, waiting, e.clock.Now())
 
 <section class="band" id="concurrency">
   <div class="wrap">
-    <h2>잠금은 작게, 각자 자기 데이터만</h2>
-    <p>전역 잠금 없이 객체마다 자기 잠금을 둔다. 잠금 안에서는 메모리 작업만 하고, Agones 호출 같은 느린 작업은 잠금 밖에서 한다. 한 틱 안에서 게임 모드들은 각자 고루틴으로 나란히 처리된다(<code>sync.WaitGroup</code>).</p>
+    <h2>원자성은 Lua 스크립트가 맡고, 느린 일은 그 밖에서 한다</h2>
+    <p>Go 메모리에 공유 상태가 거의 없다. 티켓 상태와 대기열은 Redis에 있고, 바꾸는 일은 모두 Lua 스크립트 하나로 실행된다. Redis는 스크립트를 하나씩 끝까지 실행하므로 Go 잠금 없이도, 매치메이커 프로세스가 여럿이어도 확인과 변경 사이에 끼어들 틈이 없다. Agones 호출 같은 느린 일은 스크립트 밖에서 한다. 한 틱 안에서 게임 모드들은 각자 고루틴으로 나란히 처리된다(<code>sync.WaitGroup</code>).</p>
     <div class="cols">
       <table class="stack">
-        <thead><tr><th>객체</th><th>보호하는 것</th><th>방식</th></tr></thead>
+        <thead><tr><th>데이터</th><th>어디에</th><th>지키는 방식</th></tr></thead>
         <tbody>
-          <tr><td><code>Ticket</code></td><td>상태, 시도 횟수, 결과</td><td>티켓마다 <code>sync.Mutex</code></td></tr>
-          <tr><td><code>MemoryPool</code></td><td>모드별 대기열 순서</td><td><code>sync.Mutex</code> 하나 + 모드마다 <code>container/list</code></td></tr>
-          <tr><td><code>Store</code></td><td>티켓 목록, 플레이어별 활성 티켓</td><td><code>sync.Mutex</code> 하나. 잠금 순서는 Store → Ticket 한 방향</td></tr>
-          <tr><td><code>Engine</code></td><td>모드별 백오프 시각</td><td><code>sync.Mutex</code> + map</td></tr>
+          <tr><td>티켓 상태 · 시각 · 접속 정보</td><td><code>mm:ticket:{id}</code> (Hash)</td><td>상태를 바꾸는 Lua 스크립트 (<code>transition</code>, <code>assign</code>, <code>expire_if_idle</code>, <code>touch</code>)</td></tr>
+          <tr><td>플레이어당 진행 중 티켓 1개</td><td><code>mm:player:{playerId}</code></td><td><code>try_add.lua</code>가 확인과 저장을 한 번에</td></tr>
+          <tr><td>모드별 대기열 순서</td><td><code>mm:queue:{mode}</code> (Sorted Set, 점수는 생성 시각)</td><td>상태 전이 스크립트가 함께 고친다 (Queued ⇔ 대기열에 있음)</td></tr>
+          <tr><td>모드별 백오프 시각</td><td><code>Engine</code> (Go 메모리)</td><td><code>sync.Mutex</code> + map</td></tr>
         </tbody>
       </table>
       <div class="panel">
         <h3>취소와 할당이 겹치면</h3>
-        <p>엔진이 큐에서 티켓 3장을 꺼낸 직후, 플레이어 한 명이 CancelTicket을 보냈다고 하자.</p>
+        <p>엔진이 대기열을 읽어 3명을 고른 직후, 플레이어 한 명이 CancelTicket을 보냈다고 하자.</p>
         <ul>
           <li>취소 쪽 <code>Transition(Queued → Cancelled)</code>이 먼저면 Cancelled가 되고, 엔진의 <code>Transition(Queued → Allocating)</code>은 실패해 그 티켓을 버린다. 나머지 2명이 minPlayers 이상이면 2명으로 매치한다.</li>
           <li>엔진이 먼저면 Allocating이 되고, 취소 요청은 <code>FAILED_PRECONDITION</code>을 받는다.</li>
         </ul>
-        <p>이 경합은 테스트 세 개로 확인한다. 큐에서 꺼낸 뒤 취소된 티켓이 빠지는지, 취소와 할당 시작을 200번 동시에 일으켜 매번 하나만 이기는지, 같은 플레이어가 50번 동시에 요청해도 티켓이 하나만 생기는지.</p>
+        <p>이 경합은 테스트 네 개로 확인한다. 대기열을 읽은 뒤 취소된 티켓이 빠지는지, 취소와 할당 시작을 200번 동시에 일으켜 매번 하나만 이기는지, 취소와 대기열 되돌리기를 200번 동시에 일으켜도 상태와 대기열이 어긋나지 않는지, 같은 플레이어가 50번 동시에 요청해도 티켓이 하나만 생기는지.</p>
         <p>한 틱이나 gRPC 핸들러 하나가 패닉을 내도 <code>recover</code>로 잡아 로그를 남기고, 매칭 루프와 서버는 계속 돈다.</p>
       </div>
     </div>
@@ -553,19 +551,19 @@ matches := e.match(mode, waiting, e.clock.Now())
     <table class="stack">
       <thead><tr><th>파일</th><th>책임</th></tr></thead>
       <tbody>
-        <tr><td><code>cmd/matchmaker/main.go</code></td><td>설정 읽기, 구현 고르기와 의존성 연결, gRPC·HTTP 서버와 매칭 루프 시작, 정상 종료(헬스 NOT_SERVING → 루프 정지 → GracefulStop)</td></tr>
+        <tr><td><code>cmd/matchmaker/main.go</code></td><td>설정 읽기, Redis 연결 확인, 구현 고르기와 의존성 연결, gRPC·HTTP 서버와 매칭 루프 시작, 정상 종료(헬스 NOT_SERVING → 루프 정지 → GracefulStop)</td></tr>
         <tr><td><code>internal/server/server.go</code></td><td>gRPC 핸들러: 입력 검증, 도메인 오류를 gRPC 상태와 상세로 변환, 도메인 값을 proto로 변환</td></tr>
         <tr><td><code>internal/server/transport.go</code></td><td>gRPC 서버 구성(서비스, 헬스 체크, 리플렉션), /healthz·/metrics 핸들러</td></tr>
         <tr><td><code>internal/matchmaking/service.go</code></td><td>티켓 생성(모드 확인, 중복 방지), 조회, 취소, 게임 모드 목록</td></tr>
-        <tr><td><code>internal/matchmaking/ticket.go</code></td><td>티켓 상태와 원자적 전이, 일관된 스냅숏</td></tr>
-        <tr><td><code>internal/matchmaking/store.go</code></td><td>티켓 보관, 플레이어당 활성 티켓 1개 보장, 오래된 티켓 정리</td></tr>
+        <tr><td><code>internal/matchmaking/ticket.go</code></td><td>티켓 값(Redis에서 읽은 사본), 상태 이름, 스냅숏</td></tr>
+        <tr><td><code>internal/matchmaking/store.go</code></td><td>Redis 저장소: 키 구조, Lua 스크립트 실행과 결과 해석, 대기열 읽기(<code>Queued</code>), Hash를 티켓으로 바꾸기</td></tr>
+        <tr><td><code>internal/matchmaking/lua/*.lua</code></td><td>상태를 바꾸는 Lua 스크립트(<code>try_add</code>, <code>transition</code>, <code>assign</code>, <code>expire_if_idle</code>, <code>touch</code>)와 공통 함수(<code>lib</code>). <code>go:embed</code>로 바이너리에 들어간다</td></tr>
         <tr><td><code>internal/matchmaking/modes.go</code></td><td>게임 모드 설정(최소·최대 인원, 최대 대기, Fleet 선택), 대소문자 무시 조회</td></tr>
         <tr><td><code>internal/matchmaking/match.go</code></td><td>매칭 규칙: <code>MatchFunc</code> 타입과 <code>FIFOMatch</code>(대기 티켓 → 매치 목록, 순수 함수)</td></tr>
-        <tr><td><code>internal/matchmaking/pool.go</code></td><td><code>Pool</code> 인터페이스(<code>Add</code> 넣기, <code>Remove</code> 빼기, <code>List</code> 보기)와 <code>MemoryPool</code>: 모드별로 생성 순 대기열을 둔다. 누구를 매칭·만료할지는 정하지 않는다</td></tr>
-        <tr><td><code>internal/matchmaking/engine.go</code></td><td>틱 한 번의 로직(대기 시간·하트비트 만료, 정리, 매치 구성, 할당, 결과 반영, 백오프)과 주기 실행, 설정 검증</td></tr>
+        <tr><td><code>internal/matchmaking/engine.go</code></td><td>틱 한 번의 로직(대기 시간·하트비트 만료, 매치 구성, 할당, 결과 반영, 백오프)과 주기 실행, 설정 검증</td></tr>
         <tr><td><code>internal/allocation/*.go</code></td><td>할당 인터페이스, Fake·Agones 구현, Agones 요청 본문과 응답 해석</td></tr>
         <tr><td><code>internal/routing/routing.go</code></td><td>라우터 인터페이스, Direct·Quilkin 구현</td></tr>
-        <tr><td><code>internal/config/config.go</code></td><td>YAML 설정 읽기, 기본값, 검증</td></tr>
+        <tr><td><code>internal/config/config.go</code></td><td>YAML 설정 읽기(Redis 주소 포함), 기본값, 검증</td></tr>
         <tr><td><code>internal/metrics/metrics.go</code></td><td>Prometheus 카운터, 히스토그램, 게이지</td></tr>
       </tbody>
     </table>
@@ -574,20 +572,19 @@ matches := e.match(mode, waiting, e.clock.Now())
 
 <section class="band alt" id="tests">
   <div class="wrap">
-    <h2>테스트 53개는 시계를 주입해서 기다리지 않는다</h2>
-    <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. 외부 라이브러리 없이 표준 <code>testing</code>만 쓴다.</p>
+    <h2>테스트 66개는 시계를 주입해서 기다리지 않는다</h2>
+    <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. Redis는 <code>miniredis</code>(프로세스 안에서 도는 가짜 Redis)로 대신해서 Docker 없이 돈다. 테스트마다 새로 띄우고, 가짜 시계를 돌릴 때 miniredis 시간도 함께 돌려 보관 기간(<code>EXPIRE</code>)까지 확인한다.</p>
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
       <tbody>
-        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 할당 오류는 대기열로, 실패가 계속되면 만료, 할당 시간 초과, 종료 중 끊긴 할당은 백오프 없음, 만료, 정리, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
+        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 할당 오류는 대기열로, 실패가 계속되면 만료, 할당 시간 초과, 종료 중 끊긴 할당은 백오프 없음, 만료, 보관 기간 뒤 삭제, 할당 요청 내용, Direct·Quilkin 라우팅</td></tr>
         <tr><td><code>match_test.go</code></td><td>매칭 규칙 테이블 테스트(대기 없음, 최소 인원 미만, 최대 대기 전후, 만석, 두 묶음, 남은 무리의 대기 기준), 입력 불변, 결과 슬라이스 용량 분리</td></tr>
-        <tr><td><code>pool_test.go</code></td><td>넣는 순서와 상관없이 생성 순 유지, 생성 시각이 똑같은 티켓은 만든 순서(번호)로, 되돌아온 티켓이 원래 자리로, 빼기 전에 빠진 티켓은 Remove 결과에서 제외, List는 복사본</td></tr>
-        <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓의 만료와 재등록, 폴링 중인 티켓 유지, 떠난 플레이어를 매치에서 제외, <code>idleTimeout: 0</code>으로 끄기, 끝난 티켓은 하트비트를 기록하지 않음</td></tr>
-        <tr><td><code>store_test.go</code></td><td>진행 중인 티켓이 있으면 중복 거절, 끝난 티켓은 조회용으로 남지만 새 티켓은 허용, 보관 기간 뒤 두 맵에서 함께 삭제하되 같은 플레이어의 새 티켓은 유지</td></tr>
+        <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓의 만료와 재등록, 폴링 중인 티켓 유지, 떠난 플레이어를 매치에서 제외, <code>idleTimeout: 0</code>으로 끄기</td></tr>
+        <tr><td><code>store_test.go</code></td><td>Lua 스크립트마다 동작(중복 거절, 상태 전이, 끝난 시각, 하트비트, 할당, 조회 끊김 만료), 보관 기간 뒤 삭제하되 같은 플레이어의 새 티켓은 유지, 대기열의 생성 순서와 같은 시각 순서, 상태를 따라 대기열에 넣고 빼기, "Queued ⇔ 대기열" 불변식, 취소·할당 시작 경합 200회, 취소·되돌리기 경합 200회</td></tr>
         <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
-        <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>) 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 헬스 체크와 지표</td></tr>
-        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 잘못된 설정 일곱 가지</td></tr>
+        <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>)과 miniredis 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 헬스 체크와 지표</td></tr>
+        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정과 Redis 주소, Redis Service, 잘못된 설정 아홉 가지</td></tr>
       </tbody>
     </table>
     <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 GitHub Actions의 Linux CI(<code>.github/workflows/ci.yml</code>)에서 돌린다.</p>
@@ -599,12 +596,13 @@ matches := e.match(mode, waiting, e.clock.Now())
     <h2>알고 있는 한계</h2>
     <div class="cols">
       <ul>
-        <li><b>단일 인스턴스.</b> 티켓과 큐가 메모리에 있어 replicas는 1개여야 하고, 재시작하면 대기 중인 티켓이 사라진다. M3에서 <code>Pool</code>의 Redis 구현을 추가해 바꿔 끼우고, 매칭 루프는 리더 선출로 한 곳에서만 돌린다.</li>
+        <li><b>매칭 루프는 한 곳에서만.</b> 티켓과 큐는 Redis에 있어 다시 띄워도 남는다. 하지만 Pod를 여럿 띄우면 매칭 루프도 여럿 돌아 같은 대기열을 나눠 가져가므로 replicas는 1이다. M3에서 리더 선출로 매칭 루프를 한 곳에서만 돌리고, 요청 쪽만 늘린다.</li>
         <li><b>인증 없음.</b> 요청의 <code>player_id</code>를 그대로 믿는다. 게이트웨이의 플레이어 토큰 검증(M2)이 붙으면 토큰의 ID만 쓴다.</li>
       </ul>
       <ul>
         <li><b>폴링 방식.</b> 클라이언트가 결과를 주기적으로 묻는다. gRPC 서버 스트리밍이나 SSE로 바꾸면 지연과 요청 수가 준다.</li>
         <li><b>단순 규칙.</b> 먼저 온 순서만 본다. 실력, 지역, 파티 단위 매칭은 없다. 지역은 M9(멀티 리전)에서 다룬다.</li>
+        <li><b>Redis Cluster 미지원.</b> Lua 스크립트가 티켓 Hash에서 읽은 값으로 대기열·플레이어 키 이름을 만든다. 키가 여러 서버에 나뉘는 Cluster에서는 이 키들이 다른 서버에 놓일 수 있어 동작하지 않는다. Redis 한 대나 Sentinel(복제)을 쓴다.</li>
       </ul>
     </div>
   </div>
@@ -616,7 +614,7 @@ matches := e.match(mode, waiting, e.clock.Now())
     {k:'C', n:'클라이언트', x:60},
     {k:'E', n:'gRPC 서버', x:200},
     {k:'T', n:'Service', x:350},
-    {k:'Q', n:'Pool · Store', x:500},
+    {k:'Q', n:'Store · Redis', x:500},
     {k:'G', n:'Engine', x:650},
     {k:'R', n:'Router', x:800},
     {k:'A', n:'Allocator', x:950},
@@ -626,11 +624,12 @@ matches := e.match(mode, waiting, e.clock.Now())
     {ph:'클라이언트 요청 (게이트웨이가 HTTP/JSON을 gRPC로 바꿔 전달)'},
     {f:'C', t:'E', l:'CreateTicket'},
     {f:'E', t:'T', l:'Create(playerID, mode)'},
-    {f:'T', t:'Q', l:'TryAdd · Add'},
+    {f:'T', t:'Q', l:'TryAdd (저장 + 대기열)'},
     {f:'E', t:'C', l:'TICKET_STATUS_QUEUED', r:1},
     {ph:'매칭 루프 · 500ms 틱'},
-    {f:'G', t:'Q', l:'List → FIFOMatch → Remove', c:1},
-    {f:'Q', t:'G', l:'티켓 N장', r:1, c:1},
+    {f:'G', t:'Q', l:'Queued', c:1},
+    {f:'Q', t:'G', l:'대기 티켓 N장', r:1, c:1},
+    {f:'G', self:1, l:'FIFOMatch', c:1},
     {f:'G', t:'Q', l:'Transition(→Allocating)', c:1},
     {f:'G', t:'R', l:'Prepare(ticketIDs)', c:1},
     {f:'R', t:'G', l:'토큰 · 어노테이션', r:1, c:1},

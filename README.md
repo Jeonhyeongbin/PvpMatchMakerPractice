@@ -20,7 +20,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game | 진행 중 |
 | API | gRPC / Protobuf (`grpc-go`), `buf`, `grpc-gateway` (HTTP/JSON), OpenAPI | M2 |
 | 백엔드 서비스 | 매치메이커, 세션 서비스, 관리자 API (Go) | 매치메이커 완료 |
-| 데이터 | Redis (`go-redis`, 매칭 상태), PostgreSQL (`pgx`, 세션·전적) | M3, M4 |
+| 데이터 | Redis (`go-redis`, Lua 스크립트, 매칭 상태), PostgreSQL (`pgx`, 세션·전적) | Redis 사용 중, PostgreSQL은 M4 |
 | 오케스트레이션 | Kubernetes (minikube, GKE, `client-go`), Agones (Fleet, 웹훅 오토스케일러, 멀티 클러스터 할당) | M5, M9 |
 | 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
 | 관측 | OpenTelemetry, Prometheus, Grafana, Loki, Tempo, Alertmanager | M7 |
@@ -53,7 +53,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M0 | 매치메이커 v0 (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅). C#으로 만들었고 `v0-csharp` 태그에 보존 | ✅ 완료 |
 | M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | 🔄 엔진 빌드 중 |
 | M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
-| M3 | Redis 상태 저장, 리더 선출, 멱등 키, 재시도와 회로 차단기, 장애 테스트 | ⬜ |
+| M3 | Redis 상태 저장, 리더 선출, 멱등 키, 재시도와 회로 차단기, 장애 테스트 | 🔄 Redis 상태 저장 완료 |
 | M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
 | M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | ⬜ |
 | M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
