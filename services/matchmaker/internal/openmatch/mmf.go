@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"time"
 
 	"github.com/googleforgames/open-match2/v2/pkg/pb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
 )
@@ -26,6 +30,27 @@ type MMF struct {
 
 func NewMMF(modes *matchmaking.GameModes, match matchmaking.MatchFunc, clock matchmaking.Clock, log *slog.Logger) *MMF {
 	return &MMF{modes: modes, match: match, clock: clock, log: log}
+}
+
+// NewMMFServer는 MMF를 등록한 gRPC 서버를 만든다. om-core가 이 서버의 Run을 부른다.
+func NewMMFServer(mmf *MMF) *grpc.Server {
+	s := grpc.NewServer(grpc.StreamInterceptor(recoverStream(mmf.log)))
+	pb.RegisterMatchMakingFunctionServiceServer(s, mmf)
+	return s
+}
+
+// recoverStream은 스트림 핸들러(Run)의 패닉을 Internal 오류로 바꾼다.
+// 매칭 규칙에서 패닉이 나도 매치메이커 프로세스는 살아 있고, 그 호출만 실패한다.
+func recoverStream(log *slog.Logger) grpc.StreamServerInterceptor {
+	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error("mmf handler panicked", "method", info.FullMethod, "panic", r, "stack", string(debug.Stack()))
+				err = status.Error(codes.Internal, "internal error")
+			}
+		}()
+		return handler(srv, ss)
+	}
 }
 
 // Run은 om-core가 보낸 Profile을 받아 매치를 돌려준다.

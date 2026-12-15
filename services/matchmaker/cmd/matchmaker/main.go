@@ -17,11 +17,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/redis/go-redis/v9"
+	"google.golang.org/grpc"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/config"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/openmatch"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/routing"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/server"
 )
@@ -85,14 +87,23 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen grpc: %w", err)
 	}
+	// om-core가 매칭할 때 부르는 MMF 서버. 아직 엔진이 om-core에 매칭을 요청하지 않아서 호출은 오지 않는다.
+	mmfServer := openmatch.NewMMFServer(openmatch.NewMMF(modes, matchmaking.FIFOMatch, matchmaking.SystemClock, log))
+	mmfAddr := fmt.Sprintf(":%d", cfg.OpenMatch.MMFPort)
+	mmfLis, err := net.Listen("tcp", mmfAddr)
+	if err != nil {
+		grpcLis.Close()
+		return fmt.Errorf("listen mmf: %w", err)
+	}
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           server.NewHTTPHandler(reg),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- grpcServer.Serve(grpcLis) }()
+	go func() { errc <- mmfServer.Serve(mmfLis) }()
 	go func() {
 		if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			errc <- err
@@ -107,7 +118,7 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	}()
 
 	log.Info("matchmaker started",
-		"grpc_addr", cfg.GRPCAddr, "http_addr", cfg.HTTPAddr, "redis_addr", cfg.Redis.Addr,
+		"grpc_addr", cfg.GRPCAddr, "http_addr", cfg.HTTPAddr, "mmf_addr", mmfAddr, "redis_addr", cfg.Redis.Addr,
 		"allocation", cfg.Allocation.Mode, "routing", cfg.Routing.Mode, "game_modes", len(opts.GameModes))
 
 	var serveErr error
@@ -120,26 +131,33 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 
 	// 1) 헬스 체크를 NOT_SERVING으로 바꿔 새 요청이 다른 Pod로 가게 하고
 	// 2) 매칭 루프를 멈춘 뒤 3) 진행 중인 요청을 마무리한다.
+	// MMF 서버는 매칭 루프가 부른 매칭 요청에 답하므로 매칭 루프보다 나중에 멈춘다.
 	health.Shutdown() // 모든 서비스를 NOT_SERVING으로 바꾼다.
 	stopEngine()
 	<-engineDone
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	stopped := make(chan struct{})
-	go func() {
-		grpcServer.GracefulStop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-shutdownCtx.Done():
-		grpcServer.Stop()
-	}
+	stopGRPC(shutdownCtx, grpcServer)
+	stopGRPC(shutdownCtx, mmfServer)
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		log.Warn("http shutdown", "err", err)
 	}
 	return serveErr
+}
+
+// stopGRPC는 진행 중인 호출이 끝나기를 기다렸다가 서버를 멈춘다. ctx가 먼저 끝나면 남은 호출을 끊는다.
+func stopGRPC(ctx context.Context, s *grpc.Server) {
+	stopped := make(chan struct{})
+	go func() {
+		s.GracefulStop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		s.Stop()
+	}
 }
 
 // newRedis는 Redis 클라이언트를 만들고 연결되는지 확인한다. 연결되지 않으면 시작하지 않는다.

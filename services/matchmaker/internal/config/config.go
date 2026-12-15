@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type Config struct {
 	HTTPAddr    string            `json:"httpAddr"`
 	Matchmaking MatchmakingConfig `json:"matchmaking"`
 	Redis       RedisConfig       `json:"redis"`
+	OpenMatch   OpenMatchConfig   `json:"openMatch"`
 	Allocation  AllocationConfig  `json:"allocation"`
 	Routing     RoutingConfig     `json:"routing"`
 }
@@ -31,6 +33,17 @@ type Config struct {
 type RedisConfig struct {
 	Addr string `json:"addr"`
 	DB   int    `json:"db"`
+}
+
+// OpenMatchConfig는 Open Match 2(om-core) 설정이다.
+// 매치메이커가 om-core를 부르고(Addr), om-core가 매치메이커의 MMF 서버를 부른다(MMFHost:MMFPort).
+type OpenMatchConfig struct {
+	// om-core gRPC 주소.
+	Addr string `json:"addr"`
+	// om-core가 MMF에 접속할 호스트. om-core가 URL로 읽으므로 스킴(http://)을 붙여 적는다.
+	MMFHost string `json:"mmfHost"`
+	// MMF gRPC 서버 포트. 매치메이커는 이 포트로 MMF 서버를 열고, om-core도 이 포트로 접속한다.
+	MMFPort int `json:"mmfPort"`
 }
 
 type MatchmakingConfig struct {
@@ -108,7 +121,8 @@ func Default() Config {
 			AllocationTimeout: Duration(10 * time.Second),
 			NoCapacityBackoff: Duration(2 * time.Second),
 		},
-		Redis: RedisConfig{Addr: "127.0.0.1:6379"},
+		Redis:     RedisConfig{Addr: "127.0.0.1:6379"},
+		OpenMatch: OpenMatchConfig{Addr: "127.0.0.1:50581", MMFHost: "http://127.0.0.1", MMFPort: 50502},
 		Allocation: AllocationConfig{
 			Mode:      AllocatorFake,
 			Namespace: "default",
@@ -152,6 +166,16 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Redis.Addr) == "" {
 		errs = append(errs, errors.New("redis.addr is required"))
+	}
+	if strings.TrimSpace(c.OpenMatch.Addr) == "" {
+		errs = append(errs, errors.New("openMatch.addr is required"))
+	}
+	// 스킴이 없으면 om-core가 "127.0.0.1:50502"의 127.0.0.1을 스킴으로 읽어 MMF에 접속하지 못한다.
+	if u, err := url.Parse(c.OpenMatch.MMFHost); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		errs = append(errs, fmt.Errorf("openMatch.mmfHost must be a URL like http://127.0.0.1, got %q", c.OpenMatch.MMFHost))
+	}
+	if p := c.OpenMatch.MMFPort; p < 1 || p > 65535 {
+		errs = append(errs, errors.New("openMatch.mmfPort must be between 1 and 65535"))
 	}
 	switch c.Allocation.Mode {
 	case AllocatorFake, AllocatorAgones:

@@ -25,6 +25,7 @@ go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/m
 |---|---|
 | 9090 | gRPC (`matchmaking.v1.MatchmakingService`, gRPC 헬스 체크, 리플렉션) |
 | 8081 | `GET /healthz`, `GET /metrics` |
+| 50502 | MMF gRPC 서버 (om-core가 부르는 `MatchMakingFunctionService`) |
 
 [grpcurl](https://github.com/fullstorydev/grpcurl)이 있으면 리플렉션으로 바로 호출할 수 있다.
 
@@ -77,6 +78,8 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 | `matchmaking.noCapacityBackoff` | 할당에 성공하지 못했을 때 그 모드의 할당을 쉬는 시간 (기본 2s). 빈 서버 없음, 오류, 시간 초과 모두 같다. 실패가 계속되면 `queueTimeout`이 지난 티켓부터 `EXPIRED` |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
 | `redis.addr`, `redis.db` | 티켓과 대기열을 두는 Redis (기본 `127.0.0.1:6379`, DB 0). 비밀번호는 파일에 적지 않고 환경 변수 `REDIS_PASSWORD`로 넘긴다. Redis Cluster는 지원하지 않는다 |
+| `openMatch.addr` | Open Match 2(om-core) gRPC 주소 (기본 `127.0.0.1:50581`). 아직 엔진과 서비스가 om-core를 부르지 않는다(OM2 3단계 진행 중) |
+| `openMatch.mmfHost`, `openMatch.mmfPort` | om-core가 MMF 서버에 접속할 주소 (기본 `http://127.0.0.1`, `50502`). om-core가 URL로 읽어서 `mmfHost`에는 스킴을 붙인다. 매치메이커는 `mmfPort`로 MMF 서버를 연다 |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 플레이어별 토큰을 준다 |
 
@@ -84,8 +87,9 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 
 ```
 services/matchmaker/
-├─ cmd/matchmaker/        진입점: 설정, 의존성 연결, gRPC·HTTP 서버, 정상 종료
+├─ cmd/matchmaker/        진입점: 설정, 의존성 연결, gRPC·MMF·HTTP 서버, 정상 종료
 ├─ internal/matchmaking/  티켓, Redis 저장소(Store, lua/ 스크립트), 게임 모드 설정, 매칭 규칙, 매칭 엔진, 티켓 서비스
+├─ internal/openmatch/    om-core 대기열(Queue)과 MMF 서버
 ├─ internal/allocation/   할당기 인터페이스, Fake, Agones(동적 클라이언트)
 ├─ internal/routing/      Direct, Quilkin 토큰 라우팅
 ├─ internal/server/       gRPC 핸들러(검증, 오류 → gRPC 상태), 헬스·지표 HTTP

@@ -19,6 +19,6 @@ COPY --from=build /out/matchmaker /app/matchmaker
 # Kubernetes에서는 ConfigMap을 /app/config에 마운트해 덮어쓴다.
 COPY services/matchmaker/config/matchmaker.yaml /app/config/matchmaker.yaml
 
-# 9090: gRPC, 8081: /healthz, /metrics
-EXPOSE 9090 8081
+# 9090: gRPC, 8081: /healthz, /metrics, 50502: MMF(om-core가 부름)
+EXPOSE 9090 8081 50502
 ENTRYPOINT ["/app/matchmaker"]

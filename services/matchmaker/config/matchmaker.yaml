@@ -33,6 +33,13 @@ redis:
   addr: 127.0.0.1:6379
   db: 0
 
+# Open Match 2(om-core). 매치메이커가 addr로 om-core를 부르고, om-core가 mmfHost:mmfPort로 MMF 서버를 부른다.
+openMatch:
+  addr: 127.0.0.1:50581
+  # om-core가 URL로 읽으므로 스킴(http://)을 붙인다.
+  mmfHost: http://127.0.0.1
+  mmfPort: 50502
+
 allocation:
   mode: fake # fake | agones
   namespace: default

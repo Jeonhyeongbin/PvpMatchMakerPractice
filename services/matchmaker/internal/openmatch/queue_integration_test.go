@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/googleforgames/open-match2/v2/pkg/pb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
@@ -57,8 +56,7 @@ func newIntegrationQueue(t *testing.T) (*Queue, *matchmaking.GameMode) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := grpc.NewServer()
-	pb.RegisterMatchMakingFunctionServiceServer(srv, NewMMF(modes, matchmaking.FIFOMatch, systemClock{}, slog.Default()))
+	srv := NewMMFServer(NewMMF(modes, matchmaking.FIFOMatch, systemClock{}, slog.Default()))
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 

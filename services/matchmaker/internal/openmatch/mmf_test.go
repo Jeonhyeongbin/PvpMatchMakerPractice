@@ -12,7 +12,9 @@ import (
 
 	"github.com/googleforgames/open-match2/v2/pkg/pb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -102,13 +104,18 @@ func TestMatchPoolLeavesUnmatchedTicketsOut(t *testing.T) {
 	assertMatches(t, got, nil)
 }
 
-// startMMF는 MMF를 메모리 연결(bufconn) 위의 gRPC 서버로 띄우고 클라이언트를 돌려준다.
+// startMMF는 FIFOMatch로 매칭하는 MMF를 띄운다.
 func startMMF(t *testing.T) pb.MatchMakingFunctionServiceClient {
+	t.Helper()
+	return startMMFWith(t, matchmaking.FIFOMatch)
+}
+
+// startMMFWith는 매칭 규칙 match를 쓰는 MMF를 메모리 연결(bufconn) 위의 gRPC 서버로 띄우고 클라이언트를 돌려준다.
+func startMMFWith(t *testing.T, match matchmaking.MatchFunc) pb.MatchMakingFunctionServiceClient {
 	t.Helper()
 	modes := matchmaking.NewGameModes(map[string]matchmaking.GameModeOptions{duel.Name: duel.GameModeOptions})
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer()
-	pb.RegisterMatchMakingFunctionServiceServer(srv, NewMMF(modes, matchmaking.FIFOMatch, fixedClock(t0), slog.New(slog.DiscardHandler)))
+	srv := NewMMFServer(NewMMF(modes, match, fixedClock(t0), slog.New(slog.DiscardHandler)))
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 
@@ -184,6 +191,19 @@ func TestRunRejectsUnknownMode(t *testing.T) {
 	client := startMMF(t)
 	if _, err := runMMF(t, client, chunk("unknown", 1, omTicket("a", t0))); err == nil {
 		t.Fatal("want an error for a profile that is not a game mode")
+	}
+}
+
+func TestRunRecoversFromMatchFuncPanic(t *testing.T) {
+	client := startMMFWith(t, func(*matchmaking.GameMode, []*matchmaking.Ticket, time.Time) [][]*matchmaking.Ticket {
+		panic("boom")
+	})
+	// 패닉이 나도 서버는 살아 있어서, 두 번째 호출도 같은 오류로 끝난다.
+	for range 2 {
+		_, err := runMMF(t, client, chunk("duel", 1, omTicket("a", t0), omTicket("b", t0)))
+		if status.Code(err) != codes.Internal {
+			t.Fatalf("err = %v, want Internal", err)
+		}
 	}
 }
 

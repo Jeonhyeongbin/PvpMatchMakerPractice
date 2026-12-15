@@ -45,6 +45,7 @@ services/matchmaker/           Go 매치메이커
   internal/allocation/         Allocator 인터페이스: Fake, Agones
   internal/routing/            Router 인터페이스: Direct, Quilkin
   internal/server/             gRPC 핸들러와 오류 변환, 헬스·지표 HTTP
+  internal/openmatch/          om-core 대기열(Queue)과 MMF 서버
   internal/config/, metrics/   YAML 설정, Prometheus 지표
 unreal/Plugins/                LyraAgones(데디서버), LyraMatchmaking(클라이언트)
 deploy/                        Kubernetes 매니페스트
@@ -84,7 +85,7 @@ go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/m
 buf lint && buf generate
 ```
 
-- 기본 설정은 Kubernetes 없이 가짜 할당기(`127.0.0.1:7777`)로 뜬다. gRPC 9090, HTTP(`/healthz`, `/metrics`) 8081.
+- 기본 설정은 Kubernetes 없이 가짜 할당기(`127.0.0.1:7777`)로 뜬다. gRPC 9090, HTTP(`/healthz`, `/metrics`) 8081, MMF(om-core가 부름) 50502.
 - 실행하려면 Redis(`redis.addr`, 기본 `127.0.0.1:6379`)가 필요하다. 시작할 때 연결되지 않으면 바로 종료한다. 개발 PC에 다른 용도의 Redis가 있으면 그것을 쓰지 말고 Docker로 따로 띄운다. `go test`는 Redis 없이 돈다.
 - Windows에는 cgo용 gcc가 없어서 `go test -race`는 CI(Linux)가 돌린다. 로컬에서 보려면 WSL에서 돌린다.
 - CI는 proto를 고치고 `buf generate`를 잊으면 실패한다. proto를 바꿨으면 `gen/`도 함께 커밋한다.
@@ -101,4 +102,5 @@ buf lint && buf generate
 - 할당 호출에 `allocationTimeout`(기본 10s)을 걸었다. 할당에 성공하지 못하면 이유(빈 서버 없음, 오류, 시간 초과)와 상관없이 대기열의 원래 자리로 돌려보내고 `noCapacityBackoff`만큼 쉰다. 실패가 계속되면 `queueTimeout`에 걸려 `EXPIRED`로 끝난다. 오류 횟수(`maxAllocationErrors`)는 없앴다. 일시적 오류 재시도는 M3의 할당기 재시도가 맡는다. proto의 `FAILED`는 남아 있지만 지금은 이 상태로 가는 경로가 없다.
 - CI(GitHub Actions) 추가.
 - 티켓과 대기열을 Redis로 옮겼다(M3의 첫 작업). R1(`Store`와 Lua 스크립트), R2(엔진·서비스 전환, 메모리 Store·`Pool` 삭제), R4(`deploy/k8s/redis.yaml`, 문서 갱신) 완료. R3(Allocating에 갇힌 티켓 정리)은 하지 않기로 했다. `FAILED`로 가는 경로는 하나도 없다. 다음 후보는 OM2 3단계(MMF 분리와 매치메이커 연결).
+- OM2 3단계 진행 중. 3a: `matchmaking.Queue` 인터페이스와 om-core 구현(`openmatch.Queue`, `openmatch.MMF`). 티켓 ID는 om-core가 만든 값을 그대로 매치메이커 티켓 ID로 쓴다(짐작할 수 있는 값이라 인증이 생기면 티켓 주인만 조회·취소하게 막는다). 3b-2: `openMatch` 설정과 MMF gRPC 서버(50502, 스트림 패닉 복구). 다음은 서비스와 엔진을 `Queue`로 옮기는 3b-3~3b-6.
 - API 게이트웨이 추가: 생성된 grpc-gateway 라우트, 요청 ID(`X-Request-Id` → 메타데이터 `x-request-id`) 전파, 요청별 시간 제한(504), `/docs`(Swagger UI), `/readyz`. 게이트웨이는 매치메이커 `internal`을 import할 수 없어서 생성된 gRPC 인터페이스로만 테스트한다. 다음 작업은 M2 개발용 인증.

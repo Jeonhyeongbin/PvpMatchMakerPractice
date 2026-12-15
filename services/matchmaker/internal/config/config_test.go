@@ -25,6 +25,10 @@ func TestLoadShippedConfig(t *testing.T) {
 	if !ok || elim.MaxWait != 20*time.Second || elim.FleetSelector["agones.dev/fleet"] != "lyra-elimination" {
 		t.Errorf("elimination = %+v", elim)
 	}
+	want := OpenMatchConfig{Addr: "127.0.0.1:50581", MMFHost: "http://127.0.0.1", MMFPort: 50502}
+	if cfg.OpenMatch != want {
+		t.Errorf("openMatch = %+v, want %+v", cfg.OpenMatch, want)
+	}
 }
 
 // 배포 매니페스트의 ConfigMap에 들어 있는 설정도 코드와 어긋나지 않게 검사한다.
@@ -133,6 +137,18 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		"empty redis addr": {
 			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nredis:\n  addr: \"\"\n",
 			wantErr: "redis.addr is required",
+		},
+		"empty om-core addr": {
+			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nopenMatch:\n  addr: \"\"\n",
+			wantErr: "openMatch.addr is required",
+		},
+		"mmf host without scheme": {
+			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nopenMatch:\n  mmfHost: 127.0.0.1\n",
+			wantErr: "openMatch.mmfHost must be a URL",
+		},
+		"mmf port out of range": {
+			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nopenMatch:\n  mmfPort: 0\n",
+			wantErr: "openMatch.mmfPort must be between 1 and 65535",
 		},
 		"numeric duration": {
 			yaml:    "matchmaking:\n  tickInterval: 500\n",
