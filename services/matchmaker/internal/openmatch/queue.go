@@ -39,21 +39,21 @@ func (q *Queue) Create(ctx context.Context, t *matchmaking.Ticket, expiresAt tim
 	return res.GetTicketId(), nil
 }
 
-func (q *Queue) Activate(ctx context.Context, queueIDs []string) error {
-	if len(queueIDs) == 0 {
+func (q *Queue) Activate(ctx context.Context, ticketIDs []string) error {
+	if len(ticketIDs) == 0 {
 		return nil
 	}
-	if _, err := q.om.ActivateTickets(ctx, &pb.ActivateTicketsRequest{TicketIds: queueIDs}); err != nil {
+	if _, err := q.om.ActivateTickets(ctx, &pb.ActivateTicketsRequest{TicketIds: ticketIDs}); err != nil {
 		return fmt.Errorf("om-core ActivateTickets: %w", err)
 	}
 	return nil
 }
 
-func (q *Queue) Deactivate(ctx context.Context, queueIDs []string) error {
-	if len(queueIDs) == 0 {
+func (q *Queue) Deactivate(ctx context.Context, ticketIDs []string) error {
+	if len(ticketIDs) == 0 {
 		return nil
 	}
-	if _, err := q.om.DeactivateTickets(ctx, &pb.DeactivateTicketsRequest{TicketIds: queueIDs}); err != nil {
+	if _, err := q.om.DeactivateTickets(ctx, &pb.DeactivateTicketsRequest{TicketIds: ticketIDs}); err != nil {
 		return fmt.Errorf("om-core DeactivateTickets: %w", err)
 	}
 	return nil

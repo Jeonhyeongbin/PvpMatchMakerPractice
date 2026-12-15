@@ -76,20 +76,20 @@ func ctxT(t *testing.T) context.Context {
 	return ctx
 }
 
-// create는 티켓을 만들고 우리 티켓 ID → 대기열 ID를 기록한다.
+// create는 플레이어 이름마다 티켓을 만들고 플레이어 이름 → om-core가 정한 티켓 ID를 기록한다.
 func create(t *testing.T, q *Queue, mode *matchmaking.GameMode, ids map[string]string, names ...string) {
 	t.Helper()
 	for i, name := range names {
-		tk := matchmaking.NewTicket(name, "player-"+name, mode.Name, time.Now().Add(time.Duration(i)*time.Millisecond))
-		qid, err := q.Create(ctxT(t), tk, time.Now().Add(time.Minute))
+		tk := matchmaking.NewTicket("", name, mode.Name, time.Now().Add(time.Duration(i)*time.Millisecond))
+		id, err := q.Create(ctxT(t), tk, time.Now().Add(time.Minute))
 		if err != nil {
 			t.Fatalf("create %s: %v", name, err)
 		}
-		ids[name] = qid
+		ids[name] = id
 	}
 }
 
-func queueIDs(ids map[string]string, names ...string) []string {
+func ticketIDs(ids map[string]string, names ...string) []string {
 	out := make([]string, len(names))
 	for i, n := range names {
 		out[i] = ids[n]
@@ -97,12 +97,13 @@ func queueIDs(ids map[string]string, names ...string) []string {
 	return out
 }
 
+// matchNames는 매치마다 플레이어 이름을 순서대로 꺼낸다.
 func matchNames(matches [][]*matchmaking.Ticket) [][]string {
 	var out [][]string
 	for _, m := range matches {
 		var names []string
 		for _, tk := range m {
-			names = append(names, tk.ID)
+			names = append(names, tk.PlayerID)
 		}
 		out = append(out, names)
 	}
@@ -154,15 +155,15 @@ func TestQueueActivateMatchAndReactivate(t *testing.T) {
 	time.Sleep(settle)
 	assertNoMatches(t, q, mode)
 
-	// 켜면 생성 순으로 매치된다. 돌려준 티켓에는 우리 티켓 정보와 대기열 ID가 들어 있다.
-	if err := q.Activate(ctxT(t), queueIDs(ids, "a", "b")); err != nil {
+	// 켜면 생성 순으로 매치된다. 돌려준 티켓의 ID는 Create가 돌려준 om-core 티켓 ID다.
+	if err := q.Activate(ctxT(t), ticketIDs(ids, "a", "b")); err != nil {
 		t.Fatal(err)
 	}
 	matches := waitMatches(t, q, mode)
 	assertNames(t, matchNames(matches), []string{"a", "b"})
 	for _, tk := range matches[0] {
-		if tk.QueueID != ids[tk.ID] || tk.PlayerID != "player-"+tk.ID || tk.GameMode != mode.Name {
-			t.Errorf("ticket = %+v, want queue ID %s, player player-%s, mode %s", tk, ids[tk.ID], tk.ID, mode.Name)
+		if tk.ID != ids[tk.PlayerID] || tk.GameMode != mode.Name {
+			t.Errorf("ticket = %+v, want ID %s, mode %s", tk, ids[tk.PlayerID], mode.Name)
 		}
 	}
 
@@ -171,7 +172,7 @@ func TestQueueActivateMatchAndReactivate(t *testing.T) {
 	assertNoMatches(t, q, mode)
 
 	// 할당에 실패해 되돌리는 경우: 다시 켜면 다시 매치된다.
-	if err := q.Activate(ctxT(t), queueIDs(ids, "a", "b")); err != nil {
+	if err := q.Activate(ctxT(t), ticketIDs(ids, "a", "b")); err != nil {
 		t.Fatal(err)
 	}
 	assertNames(t, matchNames(waitMatches(t, q, mode)), []string{"a", "b"})
@@ -181,13 +182,13 @@ func TestQueueDeactivateRemovesTicket(t *testing.T) {
 	q, mode := newIntegrationQueue(t)
 	ids := map[string]string{}
 	create(t, q, mode, ids, "c", "d")
-	if err := q.Activate(ctxT(t), queueIDs(ids, "c", "d")); err != nil {
+	if err := q.Activate(ctxT(t), ticketIDs(ids, "c", "d")); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(settle)
 
 	// 취소하는 경우: 끈 d는 풀에서 빠진다.
-	if err := q.Deactivate(ctxT(t), queueIDs(ids, "d")); err != nil {
+	if err := q.Deactivate(ctxT(t), ticketIDs(ids, "d")); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(settle)
@@ -196,12 +197,12 @@ func TestQueueDeactivateRemovesTicket(t *testing.T) {
 
 func TestQueueDropsExpiredTicket(t *testing.T) {
 	q, mode := newIntegrationQueue(t)
-	tk := matchmaking.NewTicket("e", "player-e", mode.Name, time.Now())
-	qid, err := q.Create(ctxT(t), tk, time.Now().Add(2*time.Second))
+	tk := matchmaking.NewTicket("", "e", mode.Name, time.Now())
+	id, err := q.Create(ctxT(t), tk, time.Now().Add(2*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Activate(ctxT(t), []string{qid}); err != nil {
+	if err := q.Activate(ctxT(t), []string{id}); err != nil {
 		t.Fatal(err)
 	}
 

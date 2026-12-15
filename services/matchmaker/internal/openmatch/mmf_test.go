@@ -25,12 +25,12 @@ type fixedClock time.Time
 
 func (c fixedClock) Now() time.Time { return time.Time(c) }
 
-// omTicket은 om-core가 풀에 담아 보내는 모양의 티켓을 만든다. 우리 티켓 ID와 om-core 티켓 ID를 같은 이름으로 둔다.
+// omTicket은 om-core가 풀에 담아 보내는 모양의 티켓을 만든다. om-core 티켓 ID가 곧 우리 티켓 ID다.
 func omTicket(name string, created time.Time) *pb.Ticket {
 	return &pb.Ticket{
 		Id: "om-" + name,
 		Attributes: &pb.Ticket_FilterableData{
-			StringArgs:   map[string]string{argTicket: name, argPlayer: "player-" + name, argMode: "duel"},
+			StringArgs:   map[string]string{argPlayer: "player-" + name, argMode: "duel"},
 			CreationTime: timestamppb.New(created),
 		},
 	}
@@ -74,7 +74,7 @@ func TestMatchPoolOrdersByCreationTime(t *testing.T) {
 	assertMatches(t, got, [][]string{{"om-a", "om-b"}, {"om-c", "om-d"}})
 }
 
-func TestMatchPoolBreaksCreationTimeTiesByQueueID(t *testing.T) {
+func TestMatchPoolBreaksCreationTimeTiesByTicketID(t *testing.T) {
 	pool := []*pb.Ticket{omTicket("b", t0), omTicket("a", t0)}
 	got, err := matchPool(duel, pool, t0, matchmaking.FIFOMatch)
 	if err != nil {
@@ -188,7 +188,8 @@ func TestRunRejectsUnknownMode(t *testing.T) {
 }
 
 func TestTicketRoundTrip(t *testing.T) {
-	in := matchmaking.NewTicket("t1", "kim", "duel", t0.Add(123*time.Millisecond))
+	// ID는 om-core가 정하므로, 만들 때는 비워 둔다.
+	in := matchmaking.NewTicket("", "kim", "duel", t0.Add(123*time.Millisecond))
 	o := toOM(in, t0.Add(2*time.Minute))
 	if got := o.GetExpirationTime().AsTime(); !got.Equal(t0.Add(2 * time.Minute)) {
 		t.Errorf("expiration = %v", got)
@@ -199,8 +200,7 @@ func TestTicketRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.ID != in.ID || out.PlayerID != in.PlayerID || out.GameMode != in.GameMode ||
-		!out.CreatedAt.Equal(in.CreatedAt) || out.QueueID != "om-1" {
-		t.Fatalf("round trip = %+v, want ticket t1/kim/duel at %v with queue ID om-1", out, in.CreatedAt)
+	if out.ID != "om-1" || out.PlayerID != in.PlayerID || out.GameMode != in.GameMode || !out.CreatedAt.Equal(in.CreatedAt) {
+		t.Fatalf("round trip = %+v, want ticket om-1/kim/duel at %v", out, in.CreatedAt)
 	}
 }

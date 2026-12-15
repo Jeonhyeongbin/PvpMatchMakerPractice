@@ -17,33 +17,31 @@ import (
 )
 
 // om-core 티켓의 string_args 키. om-core는 mode로 풀을 나누고(Pool 필터),
-// 나머지는 매치 결과를 우리 티켓으로 되돌릴 때 쓴다.
+// player는 매치 결과를 우리 티켓으로 되돌릴 때 쓴다.
 const (
-	argTicket = "ticket"
 	argPlayer = "player"
 	argMode   = "mode"
 )
 
-// toOM은 우리 티켓을 om-core 티켓으로 바꾼다. ID는 om-core가 정하므로 비워 둔다.
+// toOM은 우리 티켓을 om-core 티켓으로 바꾼다. ID는 om-core가 정하므로 비워 둔다(t.ID는 쓰지 않는다).
 // 생성 시각은 우리 티켓의 것을 그대로 넣는다. MMF가 이 시각으로 먼저 온 순서를 정한다.
 func toOM(t *matchmaking.Ticket, expiresAt time.Time) *pb.Ticket {
 	return &pb.Ticket{
 		ExpirationTime: timestamppb.New(expiresAt),
 		Attributes: &pb.Ticket_FilterableData{
-			StringArgs:   map[string]string{argTicket: t.ID, argPlayer: t.PlayerID, argMode: t.GameMode},
+			StringArgs:   map[string]string{argPlayer: t.PlayerID, argMode: t.GameMode},
 			CreationTime: timestamppb.New(t.CreatedAt),
 		},
 	}
 }
 
-// fromOM은 om-core 티켓을 우리 티켓으로 되돌린다. 우리 티켓 ID가 없으면 이 매치메이커가 만든 티켓이 아니다.
+// fromOM은 om-core 티켓을 우리 티켓으로 되돌린다. om-core 티켓 ID가 곧 우리 티켓 ID다.
+// 플레이어가 없으면 이 매치메이커가 만든 티켓이 아니다.
 func fromOM(o *pb.Ticket) (*matchmaking.Ticket, error) {
 	args := o.GetAttributes().GetStringArgs()
-	id := args[argTicket]
-	if id == "" {
-		return nil, fmt.Errorf("om-core ticket %s has no %q string arg", o.GetId(), argTicket)
+	player := args[argPlayer]
+	if player == "" {
+		return nil, fmt.Errorf("om-core ticket %s has no %q string arg", o.GetId(), argPlayer)
 	}
-	t := matchmaking.NewTicket(id, args[argPlayer], args[argMode], o.GetAttributes().GetCreationTime().AsTime())
-	t.QueueID = o.GetId()
-	return t, nil
+	return matchmaking.NewTicket(o.GetId(), player, args[argMode], o.GetAttributes().GetCreationTime().AsTime()), nil
 }

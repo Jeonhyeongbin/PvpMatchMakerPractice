@@ -69,12 +69,12 @@ func (m *MMF) Run(stream pb.MatchMakingFunctionService_RunServer) error {
 
 // matchPool은 풀의 om-core 티켓을 우리 티켓으로 바꿔 매칭 규칙에 넘기고, 고른 매치를 om-core 매치로 돌려준다.
 //
-// 풀 안의 순서는 정해져 있지 않아서 생성 시각으로 정렬한다. 생성 시각이 같으면 om-core 티켓 ID로 정한다.
+// 풀 안의 순서는 정해져 있지 않아서 생성 시각으로 정렬한다. 생성 시각이 같으면 티켓 ID로 정한다.
 // 할당에 실패해 다시 켜진 티켓도 생성 시각은 그대로라, 대기열의 원래 자리로 돌아간다.
 // 우리 티켓으로 바꿀 수 없는 티켓은 빼고, 그 이유를 오류로 함께 돌려준다.
 func matchPool(mode *matchmaking.GameMode, pool []*pb.Ticket, now time.Time, match matchmaking.MatchFunc) ([]*pb.Match, error) {
 	waiting := make([]*matchmaking.Ticket, 0, len(pool))
-	byQueueID := make(map[string]*pb.Ticket, len(pool))
+	byID := make(map[string]*pb.Ticket, len(pool))
 	var errs []error
 	for _, o := range pool {
 		t, err := fromOM(o)
@@ -83,10 +83,10 @@ func matchPool(mode *matchmaking.GameMode, pool []*pb.Ticket, now time.Time, mat
 			continue
 		}
 		waiting = append(waiting, t)
-		byQueueID[t.QueueID] = o
+		byID[t.ID] = o
 	}
 	slices.SortFunc(waiting, func(a, b *matchmaking.Ticket) int {
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.QueueID, b.QueueID))
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 	})
 
 	chosen := match(mode, waiting, now)
@@ -94,7 +94,7 @@ func matchPool(mode *matchmaking.GameMode, pool []*pb.Ticket, now time.Time, mat
 	for i, players := range chosen {
 		roster := make([]*pb.Ticket, len(players))
 		for j, p := range players {
-			roster[j] = byQueueID[p.QueueID]
+			roster[j] = byID[p.ID]
 		}
 		out = append(out, &pb.Match{
 			// om-core가 로그와 지표에만 쓰는 ID다. 할당에 쓰는 매치 ID는 엔진이 따로 만든다.
