@@ -158,3 +158,109 @@ func TestCancelAndBeginAllocationRaceHasOneWinner(t *testing.T) {
 		}
 	}
 }
+
+// 아래는 서비스와 대기열(Queue)의 연결을 본다. 하네스의 대기열은 FakeQueue라 ID가 fq-1, fq-2, ... 순서로 나온다.
+
+func TestCreateUsesQueueTicketIDAndActivatesIt(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	tk := h.enqueue("a")
+
+	if tk.ID != "fq-1" {
+		t.Errorf("ticket ID = %q, want the queue's ID fq-1", tk.ID)
+	}
+	h.assertStatus(StatusQueued, tk)
+	if !h.queue.IsActive(tk.ID) {
+		t.Error("queue ticket is not active")
+	}
+}
+
+func TestRejectedCreateLeavesQueueTicketInactive(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, harnessOpts{})
+	first := h.enqueue("a") // fq-1
+
+	var queued *AlreadyQueuedError
+	if _, err := h.svc.Create(ctx, "a", testMode); !errors.As(err, &queued) {
+		t.Fatalf("err = %v, want AlreadyQueuedError", err)
+	}
+	// 두 번째 요청이 대기열에 만든 fq-2는 켜지지 않고 Store에도 없다. 켜졌다면 a가 대기열에 두 번 선다.
+	if h.queue.IsActive("fq-2") {
+		t.Error("rejected ticket fq-2 is active in the queue")
+	}
+	if _, err := h.store.Get(ctx, "fq-2"); !errors.Is(err, ErrTicketNotFound) {
+		t.Errorf("Get(fq-2) err = %v, want ErrTicketNotFound", err)
+	}
+	if !h.queue.IsActive(first.ID) {
+		t.Error("first ticket was deactivated")
+	}
+}
+
+func TestCreateFailsWhenQueueCreateFails(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, harnessOpts{})
+	boom := errors.New("om-core unavailable")
+	h.queue.CreateErr = boom
+
+	if _, err := h.svc.Create(ctx, "a", testMode); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v", err, boom)
+	}
+	// Store에는 아무것도 저장되지 않았으므로 같은 플레이어가 바로 다시 참가할 수 있다.
+	if n := h.queueLen(); n != 0 {
+		t.Errorf("queue length = %d, want 0", n)
+	}
+	h.queue.CreateErr = nil
+	h.enqueue("a")
+}
+
+func TestActivateFailureFailsTicketAndFreesPlayer(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, harnessOpts{})
+	boom := errors.New("om-core unavailable")
+	h.queue.ActivateErr = boom
+
+	if _, err := h.svc.Create(ctx, "a", testMode); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v", err, boom)
+	}
+	// 켜지 못한 티켓(fq-1)은 매칭될 수 없으므로 Failed로 끝나고 Redis 대기열에서도 빠진다.
+	if got := getTicket(t, h.store, "fq-1").Status(); got != StatusFailed {
+		t.Errorf("status = %s, want Failed", got)
+	}
+	if n := h.queueLen(); n != 0 {
+		t.Errorf("queue length = %d, want 0", n)
+	}
+	// 끝난 티켓이라 같은 플레이어가 다시 참가할 수 있다.
+	h.queue.ActivateErr = nil
+	retry := h.enqueue("a")
+	if !h.queue.IsActive(retry.ID) {
+		t.Error("retried ticket is not active")
+	}
+}
+
+func TestCancelDeactivatesQueueTicket(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, harnessOpts{})
+	tk := h.enqueue("a")
+
+	if err := h.svc.Cancel(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if h.queue.IsActive(tk.ID) {
+		t.Error("cancelled ticket is still active in the queue")
+	}
+}
+
+func TestCancelSucceedsWhenDeactivateFails(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, harnessOpts{})
+	tk := h.enqueue("a")
+	h.queue.DeactivateErr = errors.New("om-core unavailable")
+
+	if err := h.svc.Cancel(ctx, tk.ID); err != nil {
+		t.Fatalf("Cancel err = %v, want nil", err)
+	}
+	h.assertStatus(StatusCancelled, tk)
+	// 대기열 티켓은 켜진 채로 남는다. 매치에 나와도 엔진의 Queued → Allocating 전이가 Cancelled를 보고 거른다.
+	if !h.queue.IsActive(tk.ID) {
+		t.Error("queue ticket was deactivated although Deactivate failed")
+	}
+}

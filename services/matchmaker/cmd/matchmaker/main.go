@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/config"
@@ -76,10 +77,19 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	// 매칭 루프와 gRPC 서버를 모두 멈춘 뒤(이 함수가 끝날 때) 닫는다.
 	defer rdb.Close()
 
+	// om-core 연결. NewClient는 연결을 미리 확인하지 않는다. om-core가 없으면 시작은 되지만
+	// 티켓을 만들 때 오류가 난다. 매칭 루프와 gRPC 서버를 모두 멈춘 뒤 닫는다.
+	omConn, err := grpc.NewClient(cfg.OpenMatch.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return fmt.Errorf("om-core client %s: %w", cfg.OpenMatch.Addr, err)
+	}
+	defer omConn.Close()
+
 	opts := cfg.MatchmakingOptions()
 	store := matchmaking.NewStore(rdb, time.Duration(cfg.Matchmaking.TicketRetention))
 	modes := matchmaking.NewGameModes(opts.GameModes)
-	svc := matchmaking.NewService(store, modes, matchmaking.SystemClock, m)
+	queue := openmatch.NewQueue(omConn, cfg.OpenMatch.MMFHost, cfg.OpenMatch.MMFPort)
+	svc := matchmaking.NewService(store, queue, modes, opts.QueueTimeout, matchmaking.SystemClock, m, log)
 	engine := matchmaking.NewEngine(modes, store, allocator, router, opts, matchmaking.SystemClock, m, log)
 
 	grpcServer, health := server.NewGRPCServer(svc, log)
@@ -119,6 +129,7 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 
 	log.Info("matchmaker started",
 		"grpc_addr", cfg.GRPCAddr, "http_addr", cfg.HTTPAddr, "mmf_addr", mmfAddr, "redis_addr", cfg.Redis.Addr,
+		"om_core_addr", cfg.OpenMatch.Addr,
 		"allocation", cfg.Allocation.Mode, "routing", cfg.Routing.Mode, "game_modes", len(opts.GameModes))
 
 	var serveErr error

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
+	"time"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
 )
@@ -30,30 +32,60 @@ type GameModeInfo struct {
 
 // Service는 티켓 생성·조회·취소를 맡는다. 매칭 자체는 Engine이 한다.
 type Service struct {
-	store   *Store
-	modes   *GameModes
-	clock   Clock
-	metrics *metrics.Metrics
+	store *Store
+	queue Queue
+	modes *GameModes
+	// 대기열 티켓의 수명. 이 시간이 지나면 대기열이 티켓을 스스로 지운다.
+	queueTimeout time.Duration
+	clock        Clock
+	metrics      *metrics.Metrics
+	log          *slog.Logger
 }
 
-func NewService(store *Store, modes *GameModes, clock Clock, m *metrics.Metrics) *Service {
-	return &Service{store: store, modes: modes, clock: clock, metrics: m}
+func NewService(store *Store, queue Queue, modes *GameModes, queueTimeout time.Duration,
+	clock Clock, m *metrics.Metrics, log *slog.Logger) *Service {
+	return &Service{store: store, queue: queue, modes: modes, queueTimeout: queueTimeout,
+		clock: clock, metrics: m, log: log}
 }
 
-// Create는 티켓을 만들어 저장한다. 저장과 함께 대기열에 들어간다. 게임 모드 이름은 설정에 적힌 이름으로 정규화한다.
+// Create는 티켓을 만든다. 게임 모드 이름은 설정에 적힌 이름으로 정규화한다.
+//  1. 대기열에 꺼진 티켓을 만들고, 대기열이 정한 ID를 티켓 ID로 쓴다.
+//  2. 그 ID로 Store에 저장한다. 플레이어에게 진행 중인 티켓이 있으면 여기서 거절된다.
+//  3. 마지막에 대기열 티켓을 켠다.
+//
+// 켜는 일을 맨 끝에 두어서, Store에 없거나 거절된 티켓이 대기열에서 매칭되는 일이 없다.
+// 2에서 끝나면 대기열 티켓은 꺼진 채로 남았다가 수명이 지나 지워진다(대기열에는 지우는 기능이 없다).
 func (s *Service) Create(ctx context.Context, playerID, gameMode string) (*Ticket, error) {
 	mode, ok := s.modes.Get(gameMode)
 	if !ok {
 		return nil, ErrUnknownGameMode
 	}
 
-	t := NewTicket(newID(), playerID, mode.Name, s.clock.Now())
+	now := s.clock.Now()
+	id, err := s.queue.Create(ctx, NewTicket("", playerID, mode.Name, now), now.Add(s.queueTimeout))
+	if err != nil {
+		return nil, fmt.Errorf("create queue ticket: %w", err)
+	}
+
+	t := NewTicket(id, playerID, mode.Name, now)
 	existing, added, err := s.store.TryAdd(ctx, t)
 	if err != nil {
 		return nil, fmt.Errorf("save ticket: %w", err)
 	}
 	if !added {
 		return nil, &AlreadyQueuedError{Existing: existing}
+	}
+
+	if err := s.queue.Activate(ctx, []string{id}); err != nil {
+		// 켜지 못한 티켓은 매칭될 수 없으므로 Failed로 끝낸다. 그래야 플레이어가 다시 참가할 수 있다.
+		// 클라이언트는 이 티켓 ID를 받지 못하고 오류만 받는다.
+		if _, current, terr := s.store.Transition(ctx, id, StatusQueued, StatusFailed, s.clock.Now()); terr != nil {
+			s.log.Error("fail unactivated ticket", "ticket", id, "err", terr)
+		} else if current != StatusFailed {
+			// 그사이 다른 요청이 상태를 바꿨다(예: 취소). 그 상태를 그대로 둔다.
+			s.log.Warn("unactivated ticket changed before it was failed", "ticket", id, "status", current.String())
+		}
+		return nil, fmt.Errorf("activate queue ticket: %w", err)
 	}
 	s.metrics.TicketCreated(mode.Name)
 	return t, nil
@@ -95,6 +127,12 @@ func (s *Service) Cancel(ctx context.Context, ticketID string) error {
 		return ErrNotCancellable
 	}
 	s.metrics.TicketCompleted(t.GameMode, StatusCancelled.String())
+
+	// 대기열 티켓도 끈다. 실패해도 취소는 성공이다. 상태의 기준은 Store이고,
+	// 꺼지지 않은 티켓이 매치에 나와도 엔진의 Queued → Allocating 전이가 Cancelled를 보고 거른다.
+	if err := s.queue.Deactivate(ctx, []string{t.ID}); err != nil {
+		s.log.Warn("deactivate cancelled ticket", "ticket", t.ID, "err", err)
+	}
 	return nil
 }
 

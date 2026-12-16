@@ -94,6 +94,7 @@ type harness struct {
 	allocator *scriptedAllocator
 	store     *Store
 	redis     *miniredis.Miniredis
+	queue     *FakeQueue
 	modes     *GameModes
 	svc       *Service
 	engine    *Engine
@@ -150,9 +151,11 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		modes:     NewGameModes(opts.GameModes),
 	}
 	h.store, h.redis = newTestStore(t)
+	h.queue = &FakeQueue{Clock: h.clock}
 	m := metrics.New(prometheus.NewRegistry())
-	h.svc = NewService(h.store, h.modes, h.clock, m)
-	h.engine = NewEngine(h.modes, h.store, h.allocator, o.router, opts, h.clock, m, slog.New(slog.DiscardHandler))
+	log := slog.New(slog.DiscardHandler)
+	h.svc = NewService(h.store, h.queue, h.modes, opts.QueueTimeout, h.clock, m, log)
+	h.engine = NewEngine(h.modes, h.store, h.allocator, o.router, opts, h.clock, m, log)
 	return h
 }
 

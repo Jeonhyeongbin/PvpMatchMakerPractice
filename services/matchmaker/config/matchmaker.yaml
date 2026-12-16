@@ -4,6 +4,8 @@ httpAddr: ":8081"
 
 matchmaking:
   tickInterval: 500ms
+  # 이 시간 안에 매칭되지 않은 티켓은 EXPIRED. om-core 티켓의 수명으로도 쓰므로
+  # om-core의 티켓 TTL(OM_CACHE_TICKET_TTL_MS, 기본 10분)보다 짧아야 한다.
   queueTimeout: 120s
   # 클라이언트가 이 시간 동안 GetTicket을 부르지 않으면 떠난 것으로 보고 티켓을 만료한다. 0s면 끈다.
   idleTimeout: 30s

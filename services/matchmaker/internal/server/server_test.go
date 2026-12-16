@@ -58,7 +58,8 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	t.Cleanup(func() { _ = rdb.Close() })
 	store := matchmaking.NewStore(rdb, time.Minute)
 	gameModes := matchmaking.NewGameModes(modes)
-	svc := matchmaking.NewService(store, gameModes, matchmaking.SystemClock, m)
+	svc := matchmaking.NewService(store, &matchmaking.FakeQueue{}, gameModes, opts.QueueTimeout,
+		matchmaking.SystemClock, m, log)
 	engine := matchmaking.NewEngine(gameModes, store, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
 		routing.Direct{}, opts, matchmaking.SystemClock, m, log)
 

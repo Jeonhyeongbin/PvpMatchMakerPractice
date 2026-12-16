@@ -17,6 +17,8 @@ docker run --rm -p 6379:6379 redis:7
 
 이미 6379 포트를 쓰는 Redis가 있으면 `-p 6380:6379`처럼 다른 포트로 띄우고 설정의 `redis.addr`을 `127.0.0.1:6380`으로 바꾼다. 키는 모두 `mm:`으로 시작한다.
 
+티켓을 만들 때 Open Match 2(om-core)에도 티켓을 만들므로 om-core도 띄운다. 빌드와 실행 방법은 아래 [통합 테스트](#open-match-2om-core-통합-테스트)와 같다(gRPC 50581). om-core가 없어도 매치메이커는 시작하지만 `CreateTicket`이 `INTERNAL` 오류를 돌려준다.
+
 ```powershell
 go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/matchmaker.yaml
 ```
@@ -71,14 +73,14 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 
 | 항목 | 설명 |
 |---|---|
-| `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s) |
+| `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s). om-core 티켓의 수명으로도 쓰므로 om-core의 티켓 TTL(`OM_CACHE_TICKET_TTL_MS`, 기본 10분)보다 짧아야 한다. 길면 om-core가 티켓 생성을 거절한다 |
 | `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 보고 `EXPIRED` (기본 30s, `0s`면 끔). 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
 | `matchmaking.ticketRetention` | 끝난 티켓을 지우기 전까지 보관하는 시간. 이 시간 안에는 `GetTicket`으로 결과를 볼 수 있다 (기본 300s, 1초 이상). Redis `EXPIRE`로 지운다 |
 | `matchmaking.allocationTimeout` | Agones 할당 호출 한 번을 기다리는 최대 시간 (기본 10s). 넘으면 실패로 보고 플레이어를 대기열로 돌려보낸다. Kubernetes API가 멈춰도 매칭 루프가 함께 멈추지 않게 한다 |
 | `matchmaking.noCapacityBackoff` | 할당에 성공하지 못했을 때 그 모드의 할당을 쉬는 시간 (기본 2s). 빈 서버 없음, 오류, 시간 초과 모두 같다. 실패가 계속되면 `queueTimeout`이 지난 티켓부터 `EXPIRED` |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
 | `redis.addr`, `redis.db` | 티켓과 대기열을 두는 Redis (기본 `127.0.0.1:6379`, DB 0). 비밀번호는 파일에 적지 않고 환경 변수 `REDIS_PASSWORD`로 넘긴다. Redis Cluster는 지원하지 않는다 |
-| `openMatch.addr` | Open Match 2(om-core) gRPC 주소 (기본 `127.0.0.1:50581`). 아직 엔진과 서비스가 om-core를 부르지 않는다(OM2 3단계 진행 중) |
+| `openMatch.addr` | Open Match 2(om-core) gRPC 주소 (기본 `127.0.0.1:50581`). 티켓을 만들고 켜고 끌 때 부른다. 엔진은 아직 om-core에 매칭을 요청하지 않는다(OM2 3단계 진행 중) |
 | `openMatch.mmfHost`, `openMatch.mmfPort` | om-core가 MMF 서버에 접속할 주소 (기본 `http://127.0.0.1`, `50502`). om-core가 URL로 읽어서 `mmfHost`에는 스킴을 붙인다. 매치메이커는 `mmfPort`로 MMF 서버를 연다 |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 플레이어별 토큰을 준다 |
@@ -127,7 +129,7 @@ QUEUED ──매치 성사──▶ ALLOCATING ──서버 할당 성공──�
   └─ queueTimeout 초과(할당 실패가 계속될 때 포함), 또는 idleTimeout 동안 조회 없음 ──▶ EXPIRED
 ```
 
-`MATCHED`, `CANCELLED`, `EXPIRED`는 끝난 상태다. proto에는 `FAILED`도 있지만 지금은 이 상태로 가는 경로가 없다. 끝난 티켓은 `ticketRetention`(300s) 동안 조회할 수 있고, 그 뒤에는 `NOT_FOUND`가 된다.
+`MATCHED`, `CANCELLED`, `EXPIRED`는 끝난 상태다. `FAILED`는 `CreateTicket`이 om-core 티켓을 켜지 못했을 때만 생긴다. 이때 `CreateTicket`은 오류를 돌려주므로 클라이언트는 이 티켓을 보지 못하고, 다시 참가할 수 있다. 끝난 티켓은 `ticketRetention`(300s) 동안 조회할 수 있고, 그 뒤에는 `NOT_FOUND`가 된다.
 
 ### 1. 참가
 
