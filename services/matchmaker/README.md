@@ -88,7 +88,7 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 ```
 services/matchmaker/
 ├─ cmd/matchmaker/        진입점: 설정, 의존성 연결, gRPC·MMF·HTTP 서버, 정상 종료
-├─ internal/matchmaking/  티켓, Redis 저장소(Store, lua/ 스크립트), 게임 모드 설정, 매칭 규칙, 매칭 엔진, 티켓 서비스
+├─ internal/matchmaking/  티켓, Redis 저장소(Store, lua/ 스크립트), 게임 모드 설정, 매칭 규칙, 매칭 엔진, 티켓 서비스, 대기열 인터페이스(Queue)와 테스트용 FakeQueue
 ├─ internal/openmatch/    om-core 대기열(Queue)과 MMF 서버
 ├─ internal/allocation/   할당기 인터페이스, Fake, Agones(동적 클라이언트)
 ├─ internal/routing/      Direct, Quilkin 토큰 라우팅
