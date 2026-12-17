@@ -47,29 +47,35 @@ var (
 // 다른 명령을 받으므로, "상태 확인 → 변경 → 대기열 고치기"가 다른 요청과 섞이지 않는다.
 // 대기열은 상태의 색인이다. Queued 티켓만 대기열에 있고, 상태를 바꾸는 스크립트가 대기열도 함께 고친다.
 //
-// 끝난 티켓은 보관 기간(retention)이 지나면 Redis가 EXPIRE로 지운다.
+// 대기 티켓에는 만들 때 수명(queueTimeout + 보관 기간)을 건다. 끝난 상태가 되면 보관 기간으로 다시 건다.
+// 그래서 끝난 티켓은 보관 기간이 지나면, 아무도 조회하지 않아 대기 상태로 남은 티켓(클라이언트가 사라졌다)이나
+// 할당 중에 갇힌 티켓은 처음 수명이 지나면 Redis가 EXPIRE로 지운다.
 // 시각은 밀리초로 저장한다. Lua의 숫자는 double이라 나노초를 정확히 담지 못한다.
 //
 // Get과 Queued가 돌려주는 티켓은 읽은 시점의 사본이다. 바꿔도 Redis에는 반영되지 않는다.
 type Store struct {
-	rdb       redis.UniversalClient
-	retention time.Duration
+	rdb          redis.UniversalClient
+	queueTimeout time.Duration
+	retention    time.Duration
 }
 
-func NewStore(rdb redis.UniversalClient, retention time.Duration) *Store {
-	return &Store{rdb: rdb, retention: retention}
+// NewStore는 Store를 만든다. queueTimeout은 대기 티켓의 수명, retention은 끝난 티켓의 보관 기간이다.
+func NewStore(rdb redis.UniversalClient, queueTimeout, retention time.Duration) *Store {
+	return &Store{rdb: rdb, queueTimeout: queueTimeout, retention: retention}
 }
 
-// retentionSeconds는 EXPIRE에 넘길 보관 기간(초)이다. 0 이하로 내려가지 않게 한다.
-func (s *Store) retentionSeconds() int64 {
-	return max(int64(s.retention/time.Second), 1)
+// seconds는 EXPIRE에 넘길 초다. 0 이하로 내려가지 않게 한다.
+func seconds(d time.Duration) int64 {
+	return max(int64(d/time.Second), 1)
 }
 
 // TryAdd는 플레이어에게 진행 중인 티켓이 없을 때만 티켓을 저장하고 대기열에 넣는다.
+// 티켓과 플레이어 키에는 대기 티켓의 수명(queueTimeout + 보관 기간)을 건다.
 // 이미 진행 중인 티켓이 있으면 그 티켓과 false를 돌려준다.
 func (s *Store) TryAdd(ctx context.Context, t *Ticket) (existing *Ticket, ok bool, err error) {
 	keys := []string{keyPlayer + t.PlayerID, keyTicket + t.ID, keyQueue + t.GameMode, keySeq}
-	res, err := scriptTryAdd.Run(ctx, s.rdb, keys, t.ID, t.PlayerID, t.GameMode, t.CreatedAt.UnixMilli()).Slice()
+	res, err := scriptTryAdd.Run(ctx, s.rdb, keys, t.ID, t.PlayerID, t.GameMode, t.CreatedAt.UnixMilli(),
+		seconds(s.queueTimeout+s.retention)).Slice()
 	if err != nil {
 		return nil, false, fmt.Errorf("redis try add ticket %s: %w", t.ID, err)
 	}
@@ -111,7 +117,7 @@ func (s *Store) Touch(ctx context.Context, id string, now time.Time) error {
 // 대기열도 같은 스크립트 안에서 고친다. 없으면 ErrTicketNotFound.
 func (s *Store) Transition(ctx context.Context, id string, from, to Status, now time.Time) (bool, Status, error) {
 	res, err := scriptTransition.Run(ctx, s.rdb, []string{keyTicket + id},
-		from.String(), to.String(), now.UnixMilli(), s.retentionSeconds()).Slice()
+		from.String(), to.String(), now.UnixMilli(), seconds(s.retention)).Slice()
 	if err != nil {
 		return false, 0, fmt.Errorf("redis transition ticket %s: %w", id, err)
 	}
@@ -129,7 +135,7 @@ func (s *Store) Transition(ctx context.Context, id string, from, to Status, now 
 // Assign은 할당 중인 티켓에 접속 정보를 기록하고 Matched로 바꾼다. 없으면 ErrTicketNotFound.
 func (s *Store) Assign(ctx context.Context, id string, a Assignment, now time.Time) (bool, error) {
 	res, err := scriptAssign.Run(ctx, s.rdb, []string{keyTicket + id},
-		a.MatchID, a.Host, a.Port, a.RoutingToken, a.GameServerName, now.UnixMilli(), s.retentionSeconds()).Int64()
+		a.MatchID, a.Host, a.Port, a.RoutingToken, a.GameServerName, now.UnixMilli(), seconds(s.retention)).Int64()
 	if err != nil {
 		return false, fmt.Errorf("redis assign ticket %s: %w", id, err)
 	}

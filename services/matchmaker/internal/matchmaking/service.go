@@ -69,6 +69,13 @@ func (s *Service) Create(ctx context.Context, playerID, gameMode string) (*Ticke
 
 	t := NewTicket(id, playerID, mode.Name, now)
 	existing, added, err := s.store.TryAdd(ctx, t)
+	if err == nil && !added && s.timedOut(existing, now) {
+		// 진행 중인 티켓이 대기 시간을 넘겼다. 만료하고 한 번 더 저장해 본다.
+		// 그사이 수명이 다해 지워졌어도 다시 저장하면 된다.
+		if err = s.expireTimedOut(ctx, existing, now); err == nil || errors.Is(err, ErrTicketNotFound) {
+			existing, added, err = s.store.TryAdd(ctx, t)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("save ticket: %w", err)
 	}
@@ -93,16 +100,49 @@ func (s *Service) Create(ctx context.Context, playerID, gameMode string) (*Ticke
 
 // Get은 티켓을 찾아 돌려준다. 클라이언트는 매칭 결과를 이 조회로 폴링하므로,
 // 조회 자체를 "아직 기다리고 있다"는 하트비트로 기록한다.
+// 대기 시간(queueTimeout)이 지난 대기 티켓은 이때 Expired로 바꿔 돌려준다.
 // 없으면 ErrTicketNotFound, 저장소 오류는 감싸서 돌려준다.
 func (s *Service) Get(ctx context.Context, ticketID string) (*Ticket, error) {
 	t, err := s.store.Get(ctx, ticketID)
 	if err != nil {
 		return nil, fmt.Errorf("get ticket: %w", err)
 	}
-	if err := s.store.Touch(ctx, t.ID, s.clock.Now()); err != nil {
+	now := s.clock.Now()
+	if s.timedOut(t, now) {
+		if err := s.expireTimedOut(ctx, t, now); err != nil {
+			return nil, err
+		}
+		// 바꾼 상태(또는 그사이 다른 요청이 바꾼 상태)를 돌려주려고 다시 읽는다.
+		if t, err = s.store.Get(ctx, ticketID); err != nil {
+			return nil, fmt.Errorf("get ticket: %w", err)
+		}
+	}
+	if err := s.store.Touch(ctx, t.ID, now); err != nil {
 		return nil, fmt.Errorf("record heartbeat: %w", err)
 	}
 	return t, nil
+}
+
+// timedOut은 대기 티켓이 만든 지 queueTimeout을 넘겼는지 알려 준다.
+func (s *Service) timedOut(t *Ticket, now time.Time) bool {
+	return t.Status() == StatusQueued && now.Sub(t.CreatedAt) > s.queueTimeout
+}
+
+// expireTimedOut은 대기 시간이 지난 티켓을 Expired로 바꾼다.
+// 대기 티켓 목록을 따로 두지 않으므로, 티켓을 읽을 때(조회, 같은 플레이어의 새 티켓) 검사한다.
+// 아무도 읽지 않는 티켓은 Store가 건 수명이 지나면 Redis가 지운다.
+// om-core 티켓은 같은 때(만든 시각 + queueTimeout) om-core가 스스로 지우므로 끄지 않는다.
+// 그사이 다른 요청이 상태를 바꿨으면 그대로 둔다.
+func (s *Service) expireTimedOut(ctx context.Context, t *Ticket, now time.Time) error {
+	ok, _, err := s.store.Transition(ctx, t.ID, StatusQueued, StatusExpired, now)
+	if err != nil {
+		return fmt.Errorf("expire timed out ticket: %w", err)
+	}
+	if ok {
+		s.metrics.TicketCompleted(t.GameMode, StatusExpired.String())
+		s.log.Info("ticket expired", "ticket", t.ID, "game_mode", t.GameMode, "reason", "waited longer than queue timeout")
+	}
+	return nil
 }
 
 // Cancel은 대기 중인 티켓을 취소한다. 멱등하다: 이미 취소된 티켓을 다시 취소해도 성공한다.

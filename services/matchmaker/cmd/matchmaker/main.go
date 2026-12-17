@@ -86,7 +86,7 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	defer omConn.Close()
 
 	opts := cfg.MatchmakingOptions()
-	store := matchmaking.NewStore(rdb, time.Duration(cfg.Matchmaking.TicketRetention))
+	store := matchmaking.NewStore(rdb, opts.QueueTimeout, time.Duration(cfg.Matchmaking.TicketRetention))
 	modes := matchmaking.NewGameModes(opts.GameModes)
 	queue := openmatch.NewQueue(omConn, cfg.OpenMatch.MMFHost, cfg.OpenMatch.MMFPort)
 	svc := matchmaking.NewService(store, queue, modes, opts.QueueTimeout, matchmaking.SystemClock, m, log)

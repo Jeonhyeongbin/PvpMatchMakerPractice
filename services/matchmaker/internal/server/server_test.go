@@ -56,7 +56,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	// 테스트마다 가짜 Redis(miniredis)를 띄운다.
 	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
-	store := matchmaking.NewStore(rdb, time.Minute)
+	store := matchmaking.NewStore(rdb, opts.QueueTimeout, time.Minute)
 	gameModes := matchmaking.NewGameModes(modes)
 	// 서비스가 만든 티켓을 엔진이 매칭하려면 같은 대기열을 써야 한다.
 	queue := &matchmaking.FakeQueue{}

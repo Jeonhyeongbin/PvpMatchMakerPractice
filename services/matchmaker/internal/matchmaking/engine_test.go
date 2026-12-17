@@ -124,7 +124,7 @@ func TestAllocationErrorsReturnPlayersToQueue(t *testing.T) {
 	}
 }
 
-// 할당 실패가 끝없이 이어지면 QueueTimeout(120초)이 지난 티켓이 Expired로 끝난다.
+// 할당 실패가 끝없이 이어지면 QueueTimeout(120초)이 지난 티켓은 매치에 더 나오지 않고, 조회하면 Expired다.
 func TestEndlessAllocationErrorsEndInExpiry(t *testing.T) {
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
 	boom := errors.New("boom")
@@ -139,8 +139,13 @@ func TestEndlessAllocationErrorsEndInExpiry(t *testing.T) {
 		h.advance(3 * time.Second)
 	}
 
-	h.tick() // 만든 지 123초: 할당 시도 전에 만료된다.
-	h.assertStatus(StatusExpired, a, b)
+	// 만든 지 123초: 대기열(om-core)이 티켓을 지워서 할당을 시도하지 않는다.
+	requests := len(h.allocator.Requests())
+	h.tick()
+	if n := len(h.allocator.Requests()); n != requests {
+		t.Errorf("allocation requests = %d, want %d", n, requests)
+	}
+	h.assertPolledStatus(StatusExpired, a, b)
 }
 
 // 할당 호출이 응답 없이 멈춰도 시간 제한이 지나면 틱이 끝나고, 플레이어는 대기열로 돌아간다.
@@ -179,17 +184,19 @@ func TestShutdownDuringAllocationSkipsBackoff(t *testing.T) {
 	h.assertStatus(StatusMatched, a, b)
 }
 
-func TestQueuedTicketExpiresAfterTimeout(t *testing.T) {
+// 대기 시간이 지난 티켓은 조회할 때 Expired로 바뀐다. 매칭 루프는 찾아다니지 않는다.
+func TestQueuedTicketExpiresWhenPolledAfterTimeout(t *testing.T) {
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 4})
 	a := h.enqueue("a")
 
-	h.advance(121 * time.Second)
-	h.tick()
+	h.advance(120 * time.Second)
+	h.assertPolledStatus(StatusQueued, a) // 딱 120초는 아직이다.
 
-	h.assertStatus(StatusExpired, a)
-	if n := h.queueLen(); n != 0 {
-		t.Errorf("queue length = %d, want 0", n)
-	}
+	h.advance(time.Second)
+	h.tick()
+	h.assertStatus(StatusQueued, a) // 매칭 루프는 바꾸지 않는다.
+	h.assertPolledStatus(StatusExpired, a)
+	h.assertActive(false, a) // 대기열(om-core)도 같은 때 스스로 지웠다.
 }
 
 func TestCompletedTicketsArePurgedAfterRetention(t *testing.T) {

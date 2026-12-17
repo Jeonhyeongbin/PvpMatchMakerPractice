@@ -14,7 +14,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const testRetention = 300 * time.Second
+const (
+	testQueueTimeout = 120 * time.Second
+	testRetention    = 300 * time.Second
+)
 
 // newTestStore는 테스트마다 새 가짜 Redis(miniredis)를 띄우고 그 위의 Store를 돌려준다.
 // miniredis는 같은 프로세스 안에서 도는 Redis 흉내라 Docker가 필요 없고, 테스트가 끝나면 알아서 닫힌다.
@@ -23,7 +26,7 @@ func newTestStore(t *testing.T) (*Store, *miniredis.Miniredis) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rdb.Close() })
-	return NewStore(rdb, testRetention), mr
+	return NewStore(rdb, testQueueTimeout, testRetention), mr
 }
 
 // getTicket은 Redis에서 티켓을 다시 읽는다. Store가 돌려주는 티켓은 사본이라,
@@ -195,8 +198,9 @@ func TestStoreTransitionRecordsCompletionTimeOnlyForFinishedStates(t *testing.T)
 	if _, done := getTicket(t, s, "t1").CompletedAt(); done {
 		t.Error("Allocating is active; completedAt should stay empty")
 	}
-	if ttl := mr.TTL(keyTicket + "t1"); ttl != 0 {
-		t.Errorf("active ticket TTL = %v, want none", ttl)
+	// 진행 중인 티켓은 만들 때 건 대기 티켓 수명을 그대로 가진다.
+	if ttl := mr.TTL(keyTicket + "t1"); ttl != testQueueTimeout+testRetention {
+		t.Errorf("active ticket TTL = %v, want %v", ttl, testQueueTimeout+testRetention)
 	}
 
 	s.Transition(ctx, "t1", StatusAllocating, StatusQueued, start.Add(2*time.Second))
@@ -291,7 +295,8 @@ func TestStoreRetentionRemovesFinishedTicketButKeepsNewerOne(t *testing.T) {
 	if _, err := s.Get(ctx, "old"); !errors.Is(err, ErrTicketNotFound) {
 		t.Errorf("old ticket after retention: err = %v, want ErrTicketNotFound", err)
 	}
-	// 플레이어 키는 새 티켓을 가리키고, 옛 티켓 때 걸린 EXPIRE도 풀려 있어야 한다. 그래서 중복 티켓은 여전히 거절된다.
+	// 플레이어 키는 새 티켓을 가리키고, 옛 티켓 때 걸린 수명은 새 티켓의 수명으로 바뀌어 있어야 한다.
+	// 그래서 중복 티켓은 여전히 거절된다.
 	if existing, ok, _ := s.TryAdd(ctx, NewTicket("dup", "kim", testMode, start)); ok || existing == nil || existing.ID != "new" {
 		t.Errorf("duplicate after retention: existing = %v, ok = %v; want new ticket, false", existing, ok)
 	}
@@ -472,4 +477,23 @@ func TestStoreQueueStaysInStepWhenCancelRacesRequeue(t *testing.T) {
 		wg.Wait()
 	}
 	assertQueueMatchesStatus(t, mr)
+}
+
+// 아무도 조회하지 않아 대기 상태로 남은 티켓은 queueTimeout + 보관 기간이 지나면 Redis가 지운다.
+func TestStoreWaitingTicketIsRemovedAfterQueueTimeoutAndRetention(t *testing.T) {
+	ctx := t.Context()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s, mr := newTestStore(t)
+	s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
+
+	mr.FastForward(testQueueTimeout + testRetention - time.Second)
+	assertStoredStatus(t, s, StatusQueued, "t1")
+
+	mr.FastForward(time.Second)
+	if _, err := s.Get(ctx, "t1"); !errors.Is(err, ErrTicketNotFound) {
+		t.Errorf("waiting ticket after its lifetime: err = %v, want ErrTicketNotFound", err)
+	}
+	if mr.Exists(keyPlayer + "kim") {
+		t.Error("player key still exists; want it removed with the ticket")
+	}
 }

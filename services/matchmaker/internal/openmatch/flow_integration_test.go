@@ -70,7 +70,7 @@ func newFlow(t *testing.T, opts matchmaking.GameModeOptions, queueTimeout time.D
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rdb.Close() })
-	store := matchmaking.NewStore(rdb, 5*time.Minute)
+	store := matchmaking.NewStore(rdb, queueTimeout, 5*time.Minute)
 
 	engineOpts := matchmaking.Options{
 		QueueTimeout:      queueTimeout,

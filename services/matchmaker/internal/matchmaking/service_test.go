@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestUnknownGameModeIsRejected(t *testing.T) {
@@ -42,6 +43,23 @@ func TestPlayerCannotHoldTwoActiveTickets(t *testing.T) {
 	if queued.Existing == nil || queued.Existing.ID != first.ID {
 		t.Errorf("existing ticket = %s, want %s", queued.Existing.ID, first.ID)
 	}
+}
+
+// 대기 시간이 지났는데 조회하지 않아 Queued로 남은 티켓은, 같은 플레이어가 다시 참가할 때 만료하고 새 티켓을 만든다.
+func TestCreateReplacesTimedOutTicket(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, harnessOpts{})
+	old := h.enqueue("a")
+
+	h.advance(121 * time.Second)
+	h.assertStatus(StatusQueued, old)
+
+	tk, err := h.svc.Create(ctx, "a", testMode)
+	if err != nil {
+		t.Fatalf("re-queue after queue timeout: %v", err)
+	}
+	h.assertStatus(StatusExpired, old)
+	h.assertStatus(StatusQueued, tk)
 }
 
 func TestCancelRemovesTicketFromQueueAndFreesPlayer(t *testing.T) {

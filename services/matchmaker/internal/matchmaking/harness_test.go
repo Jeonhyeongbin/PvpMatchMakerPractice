@@ -130,7 +130,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 
 	opts := Options{
 		TickInterval:      500 * time.Millisecond,
-		QueueTimeout:      120 * time.Second,
+		QueueTimeout:      testQueueTimeout,
 		IdleTimeout:       o.idleTimeout,
 		AllocationTimeout: o.allocationTimeout,
 		NoCapacityBackoff: 2 * time.Second,
@@ -191,6 +191,21 @@ func (h *harness) tick() {
 	h.t.Helper()
 	if err := h.engine.RunOnce(context.Background()); err != nil {
 		h.t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+// assertPolledStatus는 클라이언트처럼 Service.Get으로 조회해 상태를 확인한다.
+// 조회는 하트비트로 기록되고, 대기 시간이 지난 티켓을 Expired로 바꾼다.
+func (h *harness) assertPolledStatus(want Status, tickets ...*Ticket) {
+	h.t.Helper()
+	for _, tk := range tickets {
+		got, err := h.svc.Get(h.t.Context(), tk.ID)
+		if err != nil {
+			h.t.Fatalf("Get(%s): %v", tk.ID, err)
+		}
+		if got.Status() != want {
+			h.t.Errorf("ticket %s (%s): polled status = %s, want %s", tk.ID, tk.PlayerID, got.Status(), want)
+		}
 	}
 }
 
