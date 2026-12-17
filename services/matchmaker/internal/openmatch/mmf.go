@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
 )
 
 // MMF는 om-core가 부르는 매칭 함수 서버다(MatchMakingFunctionService).
@@ -22,14 +23,16 @@ import (
 type MMF struct {
 	pb.UnimplementedMatchMakingFunctionServiceServer
 
-	modes *matchmaking.GameModes
-	match matchmaking.MatchFunc
-	clock matchmaking.Clock
-	log   *slog.Logger
+	modes   *matchmaking.GameModes
+	match   matchmaking.MatchFunc
+	clock   matchmaking.Clock
+	metrics *metrics.Metrics
+	log     *slog.Logger
 }
 
-func NewMMF(modes *matchmaking.GameModes, match matchmaking.MatchFunc, clock matchmaking.Clock, log *slog.Logger) *MMF {
-	return &MMF{modes: modes, match: match, clock: clock, log: log}
+func NewMMF(modes *matchmaking.GameModes, match matchmaking.MatchFunc, clock matchmaking.Clock,
+	m *metrics.Metrics, log *slog.Logger) *MMF {
+	return &MMF{modes: modes, match: match, clock: clock, metrics: m, log: log}
 }
 
 // NewMMFServer는 MMF를 등록한 gRPC 서버를 만든다. om-core가 이 서버의 Run을 부른다.
@@ -55,6 +58,9 @@ func recoverStream(log *slog.Logger) grpc.StreamServerInterceptor {
 
 // Run은 om-core가 보낸 Profile을 받아 매치를 돌려준다.
 //
+// 풀의 티켓 수를 대기 인원 지표로 기록한다. 풀은 om-core에서 켜진 그 모드의 티켓, 곧 대기 중인 티켓이다.
+// 매칭 루프가 틱마다 모드별로 om-core에 매치를 요청하므로, 풀이 비어 있어도 틱마다 불린다.
+//
 // 풀이 크면 Profile이 여러 조각(chunk)으로 나뉘어 온다. 조각마다 Profile 전체가 들어 있고 풀의 티켓만 나뉜다.
 // om-core는 조각을 다 보낸 뒤에도 보내는 쪽을 닫지 않으므로, EOF를 기다리지 않고 NumChunks개를 받으면 멈춘다.
 func (m *MMF) Run(stream pb.MatchMakingFunctionService_RunServer) error {
@@ -79,6 +85,7 @@ func (m *MMF) Run(stream pb.MatchMakingFunctionService_RunServer) error {
 	if !ok {
 		return fmt.Errorf("profile %q is not a configured game mode", profile.GetName())
 	}
+	m.metrics.SetQueueSize(mode.Name, len(pool))
 	matches, err := matchPool(mode, pool, m.clock.Now(), m.match)
 	if err != nil {
 		// 우리 티켓이 아닌 것은 빼고 나머지로 매칭했다. 기록만 하고 계속한다.

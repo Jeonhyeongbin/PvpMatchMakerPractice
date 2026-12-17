@@ -72,7 +72,7 @@ var SystemClock Clock = systemClock{}
 //   - 만료한 티켓은 om-core에서 끈다.
 //   - Redis를 먼저 바꾸고 om-core에 반영한다.
 //
-// Redis 대기열(Store.Queued)은 매칭 순서에는 쓰지 않고, 만료할 티켓을 찾거나 대기 인원을 셀 때 쓴다.
+// Redis 대기열(Store.Queued)은 매칭 순서에는 쓰지 않고, 만료할 티켓을 찾을 때만 쓴다.
 // 끝난 티켓은 보관 기간이 지나면 Redis가 지운다.
 type Engine struct {
 	modes     *GameModes
@@ -139,12 +139,7 @@ func (e *Engine) RunOnce(ctx context.Context) error {
 	}
 	wg.Wait()
 
-	for _, m := range modes {
-		// 대기열을 못 읽으면 그 모드의 지표만 이번에 건너뛴다. 저장소 오류는 위 단계들이 이미 알렸다.
-		if waiting, err := e.store.Queued(ctx, m.Name); err == nil {
-			e.metrics.SetQueueSize(m.Name, len(waiting))
-		}
-	}
+	// 대기 인원 지표는 MMF가 om-core에서 받은 풀의 크기로 기록한다.
 	// errors.Join은 nil을 건너뛴다. 모두 nil이면 nil이다.
 	return errors.Join(expireErr, errors.Join(modeErrs...), ctx.Err())
 }

@@ -98,7 +98,7 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 		return fmt.Errorf("listen grpc: %w", err)
 	}
 	// om-core가 매칭할 때 부르는 MMF 서버. 매칭 루프가 om-core에 매치를 요청하면(Queue.Matches) om-core가 이 서버를 부른다.
-	mmfServer := openmatch.NewMMFServer(openmatch.NewMMF(modes, matchmaking.FIFOMatch, matchmaking.SystemClock, log))
+	mmfServer := openmatch.NewMMFServer(openmatch.NewMMF(modes, matchmaking.FIFOMatch, matchmaking.SystemClock, m, log))
 	mmfAddr := fmt.Sprintf(":%d", cfg.OpenMatch.MMFPort)
 	mmfLis, err := net.Listen("tcp", mmfAddr)
 	if err != nil {

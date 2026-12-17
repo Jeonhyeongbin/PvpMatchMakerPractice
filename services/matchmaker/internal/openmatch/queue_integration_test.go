@@ -18,10 +18,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
 )
 
 // om-core의 활성화·비활성화·만료는 캐시에 반영되기까지 몇 초 걸린다.
@@ -57,7 +59,7 @@ func newIntegrationQueue(t *testing.T, opts matchmaking.GameModeOptions) (*Queue
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewMMFServer(NewMMF(modes, matchmaking.FIFOMatch, systemClock{}, slog.Default()))
+	srv := NewMMFServer(NewMMF(modes, matchmaking.FIFOMatch, systemClock{}, metrics.New(prometheus.NewRegistry()), slog.Default()))
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 

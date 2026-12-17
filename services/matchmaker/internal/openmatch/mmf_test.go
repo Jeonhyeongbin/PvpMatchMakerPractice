@@ -3,14 +3,18 @@ package openmatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/googleforgames/open-match2/v2/pkg/pb"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -19,6 +23,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
+	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
 )
 
 var t0 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -113,9 +118,15 @@ func startMMF(t *testing.T) pb.MatchMakingFunctionServiceClient {
 // startMMFWith는 매칭 규칙 match를 쓰는 MMF를 메모리 연결(bufconn) 위의 gRPC 서버로 띄우고 클라이언트를 돌려준다.
 func startMMFWith(t *testing.T, match matchmaking.MatchFunc) pb.MatchMakingFunctionServiceClient {
 	t.Helper()
+	return startMMFOn(t, match, prometheus.NewRegistry())
+}
+
+// startMMFOn은 startMMFWith와 같고, 지표를 reg에 등록한다. 지표를 확인하는 테스트가 쓴다.
+func startMMFOn(t *testing.T, match matchmaking.MatchFunc, reg *prometheus.Registry) pb.MatchMakingFunctionServiceClient {
+	t.Helper()
 	modes := matchmaking.NewGameModes(map[string]matchmaking.GameModeOptions{duel.Name: duel.GameModeOptions})
 	lis := bufconn.Listen(1 << 20)
-	srv := NewMMFServer(NewMMF(modes, match, fixedClock(t0), slog.New(slog.DiscardHandler)))
+	srv := NewMMFServer(NewMMF(modes, match, fixedClock(t0), metrics.New(reg), slog.New(slog.DiscardHandler)))
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 
@@ -191,6 +202,36 @@ func TestRunRejectsUnknownMode(t *testing.T) {
 	client := startMMF(t)
 	if _, err := runMMF(t, client, chunk("unknown", 1, omTicket("a", t0))); err == nil {
 		t.Fatal("want an error for a profile that is not a game mode")
+	}
+}
+
+func TestRunRecordsPoolSizeAsQueueSize(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	client := startMMFOn(t, matchmaking.FIFOMatch, reg)
+
+	// 3명 가운데 2명이 매치되지만, 지표는 매칭 전 풀의 크기(om-core에서 대기 중인 티켓 수)다.
+	if _, err := runMMF(t, client, chunk("duel", 1, omTicket("a", t0), omTicket("b", t0), omTicket("c", t0))); err != nil {
+		t.Fatal(err)
+	}
+	assertQueueSize(t, reg, 3)
+
+	// 풀이 비어도 불리므로 0으로 돌아간다.
+	if _, err := runMMF(t, client, chunk("duel", 1)); err != nil {
+		t.Fatal(err)
+	}
+	assertQueueSize(t, reg, 0)
+}
+
+// assertQueueSize는 duel 모드의 대기 인원 지표가 want인지 확인한다.
+func assertQueueSize(t *testing.T, reg *prometheus.Registry, want int) {
+	t.Helper()
+	expected := fmt.Sprintf(`
+# HELP matchmaker_queue_size Tickets waiting in queue.
+# TYPE matchmaker_queue_size gauge
+matchmaker_queue_size{game_mode="duel"} %d
+`, want)
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(expected), "matchmaker_queue_size"); err != nil {
+		t.Error(err)
 	}
 }
 
