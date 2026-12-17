@@ -48,7 +48,7 @@ type Snapshot struct {
 }
 
 // Ticket은 매칭 티켓이다. Store에서 읽은 시점의 사본이라, 바꿔도 Redis에는 반영되지 않는다.
-// 상태는 Store의 메서드(Transition, Assign, ExpireIfIdle, Touch)로만 바꾼다.
+// 상태는 Store의 메서드(Transition, Assign, Touch)로만 바꾼다.
 // 소문자 필드는 Store가 Redis에서 읽어 채우고, 바깥 코드는 아래 메서드로 읽기만 한다.
 type Ticket struct {
 	ID        string

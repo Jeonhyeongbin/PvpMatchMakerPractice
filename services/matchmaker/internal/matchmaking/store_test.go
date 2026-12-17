@@ -272,52 +272,6 @@ func TestStoreAssign(t *testing.T) {
 	})
 }
 
-func TestStoreExpireIfIdle(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	now := start.Add(60 * time.Second)
-	idleSince := now.Add(-30 * time.Second) // 30초 넘게 조회가 없으면 만료
-
-	t.Run("조회가 오래 끊긴 티켓은 Expired", func(t *testing.T) {
-		s, _ := newTestStore(t)
-		s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
-
-		if ok, _ := s.ExpireIfIdle(ctx, "t1", idleSince, now); !ok {
-			t.Fatal("ExpireIfIdle = false, want true")
-		}
-		assertStoredStatus(t, s, StatusExpired, "t1")
-	})
-
-	t.Run("방금 조회한 티켓은 그대로", func(t *testing.T) {
-		s, _ := newTestStore(t)
-		s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
-		s.Touch(ctx, "t1", now.Add(-time.Second))
-
-		if ok, _ := s.ExpireIfIdle(ctx, "t1", idleSince, now); ok {
-			t.Fatal("ExpireIfIdle = true, want false")
-		}
-		assertStoredStatus(t, s, StatusQueued, "t1")
-	})
-
-	t.Run("할당 중인 티켓은 그대로", func(t *testing.T) {
-		s, _ := newTestStore(t)
-		s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
-		s.Transition(ctx, "t1", StatusQueued, StatusAllocating, start)
-
-		if ok, _ := s.ExpireIfIdle(ctx, "t1", idleSince, now); ok {
-			t.Fatal("ExpireIfIdle = true, want false")
-		}
-		assertStoredStatus(t, s, StatusAllocating, "t1")
-	})
-
-	t.Run("없는 티켓", func(t *testing.T) {
-		s, _ := newTestStore(t)
-		if _, err := s.ExpireIfIdle(ctx, "missing", idleSince, now); !errors.Is(err, ErrTicketNotFound) {
-			t.Errorf("err = %v, want ErrTicketNotFound", err)
-		}
-	})
-}
-
 // 끝난 티켓은 보관 기간이 지나면 Redis가 지운다.
 func TestStoreRetentionRemovesFinishedTicketButKeepsNewerOne(t *testing.T) {
 	ctx := t.Context()
@@ -420,11 +374,6 @@ func TestStoreQueueFollowsStatus(t *testing.T) {
 		}},
 		{name: "만료하면 빠진다", want: []string{"t2"}, act: func(t *testing.T, s *Store) {
 			s.Transition(t.Context(), "t1", StatusQueued, StatusExpired, later)
-		}},
-		{name: "조회가 끊겨 만료하면 빠진다", want: []string{"t2"}, act: func(t *testing.T, s *Store) {
-			s.Touch(t.Context(), "t2", later) // t2는 조회가 있어 남는다
-			s.ExpireIfIdle(t.Context(), "t1", later, later)
-			s.ExpireIfIdle(t.Context(), "t2", later, later)
 		}},
 		{name: "할당을 시작하면 빠진다", want: []string{"t2"}, act: func(t *testing.T, s *Store) {
 			s.Transition(t.Context(), "t1", StatusQueued, StatusAllocating, later)

@@ -32,16 +32,13 @@ var (
 	luaTransition string
 	//go:embed lua/assign.lua
 	luaAssign string
-	//go:embed lua/expire_if_idle.lua
-	luaExpireIfIdle string
 	//go:embed lua/touch.lua
 	luaTouch string
 
-	scriptTryAdd       = redis.NewScript(luaLib + luaTryAdd)
-	scriptTransition   = redis.NewScript(luaLib + luaTransition)
-	scriptAssign       = redis.NewScript(luaLib + luaAssign)
-	scriptExpireIfIdle = redis.NewScript(luaLib + luaExpireIfIdle)
-	scriptTouch        = redis.NewScript(luaLib + luaTouch)
+	scriptTryAdd     = redis.NewScript(luaLib + luaTryAdd)
+	scriptTransition = redis.NewScript(luaLib + luaTransition)
+	scriptAssign     = redis.NewScript(luaLib + luaAssign)
+	scriptTouch      = redis.NewScript(luaLib + luaTouch)
 )
 
 // Store는 티켓과 대기열을 Redis에 두는 저장소다. 여러 매치메이커 인스턴스가 같은 Redis를 함께 쓸 수 있다.
@@ -135,19 +132,6 @@ func (s *Store) Assign(ctx context.Context, id string, a Assignment, now time.Ti
 		a.MatchID, a.Host, a.Port, a.RoutingToken, a.GameServerName, now.UnixMilli(), s.retentionSeconds()).Int64()
 	if err != nil {
 		return false, fmt.Errorf("redis assign ticket %s: %w", id, err)
-	}
-	if res == -1 {
-		return false, ErrTicketNotFound
-	}
-	return res == 1, nil
-}
-
-// ExpireIfIdle은 idleSince 전부터 조회가 없는 대기 티켓을 Expired로 바꾸고 대기열에서 뺀다. 없으면 ErrTicketNotFound.
-func (s *Store) ExpireIfIdle(ctx context.Context, id string, idleSince, now time.Time) (bool, error) {
-	res, err := scriptExpireIfIdle.Run(ctx, s.rdb, []string{keyTicket + id},
-		idleSince.UnixMilli(), now.UnixMilli(), s.retentionSeconds()).Int64()
-	if err != nil {
-		return false, fmt.Errorf("redis expire idle ticket %s: %w", id, err)
 	}
 	if res == -1 {
 		return false, ErrTicketNotFound

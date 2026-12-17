@@ -55,7 +55,7 @@ deploy/                        Kubernetes 매니페스트
 
 - gRPC 요청 쪽(`Service`)과 매칭 루프(`Engine`, 0.5초 틱)는 서로 직접 부르지 않고 `Store`(티켓 상태, Redis)와 `Queue`(매칭 대기열, om-core)만 함께 쓴다.
 - `Store`는 티켓과 대기열을 Redis에 둔다. 구현은 이것 하나다(메모리 구현은 없앴다). 키는 `mm:ticket:{id}`(Hash), `mm:player:{playerId}`(진행 중 티켓 ID), `mm:queue:{mode}`(Sorted Set, 점수는 생성 시각 ms), `mm:seq`(순번).
-  - 상태를 바꾸는 메서드(`TryAdd`, `Transition`, `Assign`, `ExpireIfIdle`, `Touch`)는 `lua/`의 스크립트 하나로 실행되어 원자적이다. 취소와 할당 시작이 겹쳐도 하나만 성공한다.
+  - 상태를 바꾸는 메서드(`TryAdd`, `Transition`, `Assign`, `Touch`)는 `lua/`의 스크립트 하나로 실행되어 원자적이다. 동시에 일어나도 결과가 틀리지 않아야 하는 것만 Lua로 두고, 틈이 생겨도 피해가 작은 판단은 Go에서 한다(예: 엔진의 조회 끊김 검사는 `Get`으로 읽고 `Transition`으로 바꾼다). 취소와 할당 시작이 겹쳐도 하나만 성공한다.
   - 대기열은 상태의 색인이다. "Queued ⇔ 대기열에 있음"이 늘 성립하도록 상태를 바꾸는 스크립트가 대기열도 함께 고친다. 대기열만 따로 고치는 메서드는 두지 않는다. 엔진은 매치를 `Queue`에서 받고, Redis 대기열은 만료할 티켓을 찾거나 대기 인원을 셀 때만 `Queued`로 읽는다. 꺼내기와 되돌리기는 상태 전이(Queued → Allocating, Allocating → Queued)로 한다.
   - 같은 시각 티켓은 대기열 멤버 앞의 순번(0으로 채운 20자리)으로 만든 순서를 지킨다. 매칭 순서는 MMF가 정하므로 이 순서는 매칭에 쓰이지 않는다.
   - 끝난 티켓과 플레이어 키는 보관 기간(`ticketRetention`, 300s) 뒤 Redis `EXPIRE`로 지워진다. 시각은 밀리초로 저장한다(Lua 숫자는 double).
