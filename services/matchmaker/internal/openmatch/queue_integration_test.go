@@ -41,16 +41,17 @@ func envOr(key, def string) string {
 	return def
 }
 
+// quickMode는 1명부터 바로 매치되고, 2명이면 꽉 차는 모드다.
+var quickMode = matchmaking.GameModeOptions{MinPlayers: 1, MaxPlayers: 2}
+
 // newIntegrationQueue는 MMF를 띄우고 om-core에 연결한 Queue와 이번 실행 전용 게임 모드를 돌려준다.
 // memory 모드 om-core는 실행 사이에 티켓이 남으므로, 모드 이름을 실행마다 바꿔 이전 티켓과 섞이지 않게 한다.
-func newIntegrationQueue(t *testing.T) (*Queue, *matchmaking.GameMode) {
+// 모드는 opts 하나뿐이고, 돌려주는 GameModes로 서비스와 엔진도 같은 모드를 쓸 수 있다.
+func newIntegrationQueue(t *testing.T, opts matchmaking.GameModeOptions) (*Queue, *matchmaking.GameMode, *matchmaking.GameModes) {
 	t.Helper()
-	// 1명부터 바로 매치되고, 2명이면 꽉 찬다.
-	mode := &matchmaking.GameMode{
-		Name:            fmt.Sprintf("it-%d", time.Now().UnixNano()),
-		GameModeOptions: matchmaking.GameModeOptions{MinPlayers: 1, MaxPlayers: 2},
-	}
-	modes := matchmaking.NewGameModes(map[string]matchmaking.GameModeOptions{mode.Name: mode.GameModeOptions})
+	name := fmt.Sprintf("it-%d", time.Now().UnixNano())
+	modes := matchmaking.NewGameModes(map[string]matchmaking.GameModeOptions{name: opts})
+	mode, _ := modes.Get(name)
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -65,7 +66,7 @@ func newIntegrationQueue(t *testing.T) (*Queue, *matchmaking.GameMode) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return NewQueue(conn, envOr("OM_MMF_HOST", "http://127.0.0.1"), lis.Addr().(*net.TCPAddr).Port), mode
+	return NewQueue(conn, envOr("OM_MMF_HOST", "http://127.0.0.1"), lis.Addr().(*net.TCPAddr).Port), mode, modes
 }
 
 func ctxT(t *testing.T) context.Context {
@@ -145,7 +146,7 @@ func assertNames(t *testing.T, got [][]string, want ...[]string) {
 }
 
 func TestQueueActivateMatchAndReactivate(t *testing.T) {
-	q, mode := newIntegrationQueue(t)
+	q, mode, _ := newIntegrationQueue(t, quickMode)
 	ids := map[string]string{}
 	create(t, q, mode, ids, "a", "b")
 
@@ -177,7 +178,7 @@ func TestQueueActivateMatchAndReactivate(t *testing.T) {
 }
 
 func TestQueueDeactivateRemovesTicket(t *testing.T) {
-	q, mode := newIntegrationQueue(t)
+	q, mode, _ := newIntegrationQueue(t, quickMode)
 	ids := map[string]string{}
 	create(t, q, mode, ids, "c", "d")
 	if err := q.Activate(ctxT(t), ticketIDs(ids, "c", "d")); err != nil {
@@ -194,7 +195,7 @@ func TestQueueDeactivateRemovesTicket(t *testing.T) {
 }
 
 func TestQueueDropsExpiredTicket(t *testing.T) {
-	q, mode := newIntegrationQueue(t)
+	q, mode, _ := newIntegrationQueue(t, quickMode)
 	tk := matchmaking.NewTicket("", "e", mode.Name, time.Now())
 	id, err := q.Create(ctxT(t), tk, time.Now().Add(2*time.Second))
 	if err != nil {

@@ -616,6 +616,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
         <tr><td><code>fake_queue_test.go</code></td><td><code>FakeQueue</code>가 약속을 지키는지: 켜진 티켓만 매칭하고 끄기, 생성 순서, 끄기, 게임 모드별 매칭, 만료, 모르는 ID 무시, 오류 주입</td></tr>
         <tr><td><code>mmf_test.go</code></td><td>생성 시각 순 정렬과 같은 시각은 티켓 ID 순, 다른 모드 티켓 제외, 매치에 못 든 티켓은 빼기, 조각 모으기, 대소문자 무시, 없는 모드 거절, 매칭 규칙 패닉 복구, 티켓 변환 왕복</td></tr>
         <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 94개에 들지 않고 CI에서도 돌지 않는다</td></tr>
+        <tr><td><code>flow_integration_test.go</code></td><td>실제 om-core 위에서 서비스와 엔진을 함께 돌려 생성 → 매칭 → 할당, 취소한 티켓 제외(반영이 늦어 매치에 나와도 전이에서 걸러지고 같은 매치의 다른 티켓은 다시 켜짐), 할당 실패 뒤 다시 매칭, 만료. 역시 <code>integration</code> 태그</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>)과 miniredis·<code>FakeQueue</code> 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 저장소 오류는 INTERNAL, 헬스 체크와 지표</td></tr>
         <tr><td><code>interceptors_test.go</code></td><td>게이트웨이 요청 ID를 로그에 남기기, 성공한 폴링은 Debug로, 서버 오류는 Warn으로</td></tr>

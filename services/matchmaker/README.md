@@ -47,7 +47,10 @@ go test ./...
 
 ### Open Match 2(om-core) 통합 테스트
 
-`internal/openmatch`(om-core 대기열과 MMF)의 om-core 호출은 실제 om-core가 있어야 해서 `integration` 태그로 분리했다. `go test ./...`와 CI에서는 돌지 않는다.
+실제 om-core가 있어야 하는 테스트는 `internal/openmatch`에 두고 `integration` 태그로 분리했다. `go test ./...`와 CI에서는 돌지 않는다.
+
+- `queue_integration_test.go`: om-core 대기열(`openmatch.Queue`) 자체. 켜기·매칭·다시 켜기, 끄기, 만료.
+- `flow_integration_test.go`: 그 위에서 티켓 서비스와 매칭 루프를 `main.go`처럼 연결해 돌리는 흐름. 생성 → 매칭 → 할당, 취소한 티켓 제외, 할당 실패 뒤 다시 매칭, 만료. Redis는 miniredis로, 할당기는 테스트용 가짜로 대신한다. 단위 테스트의 `FakeQueue`와 달리 om-core가 매치에 넣은 티켓을 스스로 끄고 켜고 끄는 일이 몇 초 늦게 반영되므로, 엔진의 틱 끝 다시 켜기와 상태 전이 거르기가 실제로 맞물리는지 여기서 본다.
 
 om-core는 Go 프로그램 하나라 소스에서 빌드해 띄운다. 버전은 `go.mod`에 고정한 것을 쓴다. `memory` 모드는 상태를 프로세스 메모리에만 두므로 Redis와 Docker가 필요 없다. 저장소 루트의 PowerShell에서:
 
@@ -65,7 +68,8 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 ```
 
 - 테스트가 MMF를 127.0.0.1의 빈 포트에 띄우고, om-core가 `http://127.0.0.1`로 접속한다. om-core 주소는 `OM_CORE_ADDR`, om-core가 부를 MMF 주소는 `OM_MMF_HOST`로 바꾼다.
-- om-core의 활성화·비활성화·만료는 반영까지 몇 초 걸려서 테스트가 30초쯤 걸린다.
+- om-core의 활성화·비활성화·만료는 반영까지 몇 초 걸려서 테스트가 1분쯤 걸린다.
+- memory 모드 om-core는 실행 사이에 티켓이 남는다. 테스트는 실행마다 다른 게임 모드 이름(`it-<시각>`)을 써서 이전 티켓과 섞이지 않게 한다.
 
 ## 설정
 
