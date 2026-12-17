@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -380,6 +381,55 @@ func TestMatchesErrorFailsTickAndLeavesTicketsWaiting(t *testing.T) {
 	}
 
 	h.queue.MatchesErr = nil // 대기열이 돌아오면 그대로 매칭된다.
+	h.tick()
+	h.assertStatus(StatusMatched, a, b)
+}
+
+// hangingQueue는 처음 hangs번의 Matches가 응답 없이 멈추는 대기열이다(om-core가 멈추거나 네트워크가 끊긴 경우).
+// ctx가 끝나야 돌아온다. 나머지 메서드는 감싼 FakeQueue가 처리한다.
+type hangingQueue struct {
+	*FakeQueue
+	mu    sync.Mutex
+	hangs int
+}
+
+func (q *hangingQueue) Matches(ctx context.Context, mode *GameMode) ([][]*Ticket, error) {
+	q.mu.Lock()
+	hang := q.hangs > 0
+	if hang {
+		q.hangs--
+	}
+	q.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return q.FakeQueue.Matches(ctx, mode)
+}
+
+// om-core가 응답하지 않아도 시간 제한이 지나면 틱이 끝난다. 티켓은 그대로 기다리다 다음 틱에 매칭된다.
+func TestMatchesTimeoutEndsTick(t *testing.T) {
+	h := newHarness(t, harnessOpts{
+		minPlayers: 2, maxPlayers: 2,
+		matchTimeout: 20 * time.Millisecond,
+		wrapQueue:    func(q *FakeQueue) Queue { return &hangingQueue{FakeQueue: q, hangs: 1} },
+	})
+	a, b := h.enqueue("a"), h.enqueue("b")
+
+	// 시간 제한이 없으면 RunOnce가 돌아오지 않는다. 테스트 전체 제한 시간까지 기다리지 않도록 따로 지켜본다.
+	errc := make(chan error, 1)
+	go func() { errc <- h.engine.RunOnce(context.Background()) }()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("RunOnce = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunOnce is still blocked: Matches has no time limit")
+	}
+	h.assertStatus(StatusQueued, a, b)
+	h.assertActive(true, a, b)
+
 	h.tick()
 	h.assertStatus(StatusMatched, a, b)
 }

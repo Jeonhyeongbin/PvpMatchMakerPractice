@@ -185,24 +185,28 @@ func TestCreateUsesQueueTicketIDAndActivatesIt(t *testing.T) {
 	}
 }
 
-func TestRejectedCreateLeavesQueueTicketInactive(t *testing.T) {
+// 진행 중인 티켓이 있는 플레이어의 요청은 대기열에 티켓을 만들기 전에 거절한다.
+// 대기열에는 지우는 기능이 없어서, 만들었다면 거절할 때마다 꺼진 티켓이 queueTimeout까지 하나씩 남는다.
+func TestRejectedCreateDoesNotCreateQueueTicket(t *testing.T) {
 	ctx := t.Context()
 	h := newHarness(t, harnessOpts{})
 	first := h.enqueue("a") // fq-1
 
-	var queued *AlreadyQueuedError
-	if _, err := h.svc.Create(ctx, "a", testMode); !errors.As(err, &queued) {
-		t.Fatalf("err = %v, want AlreadyQueuedError", err)
-	}
-	// 두 번째 요청이 대기열에 만든 fq-2는 켜지지 않고 Store에도 없다. 켜졌다면 a가 대기열에 두 번 선다.
-	if h.queue.IsActive("fq-2") {
-		t.Error("rejected ticket fq-2 is active in the queue")
-	}
-	if _, err := h.store.Get(ctx, "fq-2"); !errors.Is(err, ErrTicketNotFound) {
-		t.Errorf("Get(fq-2) err = %v, want ErrTicketNotFound", err)
+	for range 5 {
+		var queued *AlreadyQueuedError
+		if _, err := h.svc.Create(ctx, "a", testMode); !errors.As(err, &queued) {
+			t.Fatalf("err = %v, want AlreadyQueuedError", err)
+		}
+		if queued.Existing == nil || queued.Existing.ID != first.ID {
+			t.Fatalf("existing ticket = %v, want %s", queued.Existing, first.ID)
+		}
 	}
 	if !h.queue.IsActive(first.ID) {
 		t.Error("first ticket was deactivated")
+	}
+	// FakeQueue는 만든 순서대로 ID를 붙인다. 거절된 요청이 대기열에 티켓을 만들었다면 fq-7이 나온다.
+	if b := h.enqueue("b"); b.ID != "fq-2" {
+		t.Errorf("next queue ticket ID = %q, want fq-2 (rejected creates made queue tickets)", b.ID)
 	}
 }
 

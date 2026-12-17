@@ -87,6 +87,30 @@ func (s *Store) TryAdd(ctx context.Context, t *Ticket) (existing *Ticket, ok boo
 	return nil, true, nil
 }
 
+// ActiveTicket은 플레이어의 진행 중인(Queued, Allocating) 티켓을 돌려준다. 없으면 nil이다.
+// 읽기만 하므로 원자적이지 않다. 읽은 바로 뒤에 다른 요청이 티켓을 만들 수 있으므로,
+// "진행 중인 티켓은 하나"라는 규칙의 최종 판단은 TryAdd가 한다.
+func (s *Store) ActiveTicket(ctx context.Context, playerID string) (*Ticket, error) {
+	id, err := s.rdb.Get(ctx, keyPlayer+playerID).Result()
+	if errors.Is(err, redis.Nil) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("redis get ticket of player %s: %w", playerID, err)
+	}
+	t, err := s.Get(ctx, id)
+	if errors.Is(err, ErrTicketNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !t.Status().Active() {
+		return nil, nil
+	}
+	return t, nil
+}
+
 // Get은 티켓을 읽어 돌려준다. 없으면 ErrTicketNotFound.
 func (s *Store) Get(ctx context.Context, id string) (*Ticket, error) {
 	h, err := s.rdb.HGetAll(ctx, keyTicket+id).Result()

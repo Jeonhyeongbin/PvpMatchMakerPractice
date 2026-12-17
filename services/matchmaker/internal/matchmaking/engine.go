@@ -47,6 +47,10 @@ type Options struct {
 	// Agones 할당 호출 한 번을 기다리는 최대 시간. 넘으면 실패로 보고 플레이어를 대기열로 돌려보낸다.
 	// 이 제한이 없으면 Kubernetes API가 멈췄을 때 매칭 루프 전체가 함께 멈춘다.
 	AllocationTimeout time.Duration
+	// om-core에서 한 모드의 매치를 받는 호출(Queue.Matches) 한 번을 기다리는 최대 시간.
+	// RunOnce는 모든 모드가 끝나기를 기다리므로, 이 제한이 없으면 om-core가 응답하지 않을 때
+	// 매칭 루프 전체가 함께 멈춘다. 넘으면 그때까지 받은 매치만 처리하고 다음 틱에 다시 받는다.
+	MatchTimeout time.Duration
 	// 할당에 성공하지 못했을 때(빈 서버 없음, 오류, 시간 초과 모두) 그 모드의 할당 재시도를 미루는 시간.
 	NoCapacityBackoff time.Duration
 	GameModes         map[string]GameModeOptions
@@ -153,7 +157,12 @@ func (e *Engine) processMode(ctx context.Context, mode *GameMode) error {
 		return nil
 	}
 	// 오류가 나도 그 전에 받은 매치는 함께 온다. 이미 꺼졌으므로 할당하거나 다시 켠다.
-	matches, err := e.queue.Matches(ctx, mode)
+	// 시간 제한에 걸려 끊긴 경우도 같다. 다만 om-core가 매치를 만들어 티켓을 껐는데 보내기 전에 끊기면
+	// 그 티켓은 받지 못해 다시 켤 수 없고, QueueTimeout이 지나 만료될 때까지 매치에 나오지 않는다.
+	// 매칭 루프 전체가 멈추는 것보다 피해가 작아서 받아들인다.
+	matchCtx, cancel := context.WithTimeout(ctx, e.opts.MatchTimeout)
+	matches, err := e.queue.Matches(matchCtx, mode)
+	cancel()
 	if err != nil {
 		err = fmt.Errorf("get %s matches: %w", mode.Name, err)
 	}
@@ -442,6 +451,9 @@ func (o Options) Validate() error {
 	}
 	if o.AllocationTimeout <= 0 {
 		return errors.New("allocationTimeout must be positive")
+	}
+	if o.MatchTimeout <= 0 {
+		return errors.New("matchTimeout must be positive")
 	}
 	if len(o.GameModes) == 0 {
 		return errors.New("at least one game mode is required")

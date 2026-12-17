@@ -94,6 +94,48 @@ func TestStoreKeepsFinishedTicketButAllowsNewOne(t *testing.T) {
 	}
 }
 
+// ActiveTicket은 진행 중인(Queued, Allocating) 티켓만 돌려준다. 없거나 끝났으면 nil이다.
+func TestStoreActiveTicket(t *testing.T) {
+	ctx := t.Context()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s, mr := newTestStore(t)
+	activeID := func() string {
+		t.Helper()
+		tk, err := s.ActiveTicket(ctx, "kim")
+		if err != nil {
+			t.Fatalf("ActiveTicket: %v", err)
+		}
+		if tk == nil {
+			return ""
+		}
+		return tk.ID
+	}
+
+	if id := activeID(); id != "" {
+		t.Errorf("no ticket yet: active = %q, want none", id)
+	}
+	s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
+	if id := activeID(); id != "t1" {
+		t.Errorf("queued: active = %q, want t1", id)
+	}
+	s.Transition(ctx, "t1", StatusQueued, StatusAllocating, start)
+	if id := activeID(); id != "t1" {
+		t.Errorf("allocating: active = %q, want t1", id)
+	}
+	s.Transition(ctx, "t1", StatusAllocating, StatusQueued, start)
+	s.Transition(ctx, "t1", StatusQueued, StatusCancelled, start)
+	if id := activeID(); id != "" {
+		t.Errorf("cancelled: active = %q, want none", id)
+	}
+
+	// 플레이어 키는 남았는데 티켓이 지워진 경우도 없음으로 본다.
+	s.TryAdd(ctx, NewTicket("t2", "kim", testMode, start))
+	mr.Del(keyTicket + "t2")
+	if id := activeID(); id != "" {
+		t.Errorf("ticket key gone: active = %q, want none", id)
+	}
+}
+
 func TestStoreTransition(t *testing.T) {
 	ctx := t.Context()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

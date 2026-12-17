@@ -49,12 +49,15 @@ func NewService(store *Store, queue Queue, modes *GameModes, queueTimeout time.D
 }
 
 // Create는 티켓을 만든다. 게임 모드 이름은 설정에 적힌 이름으로 정규화한다.
-//  1. 대기열에 꺼진 티켓을 만들고, 대기열이 정한 ID를 티켓 ID로 쓴다.
-//  2. 그 ID로 Store에 저장한다. 플레이어에게 진행 중인 티켓이 있으면 여기서 거절된다.
-//  3. 마지막에 대기열 티켓을 켠다.
+//  1. 플레이어에게 진행 중인 티켓이 있으면 대기열을 부르지 않고 바로 거절한다.
+//  2. 대기열에 꺼진 티켓을 만들고, 대기열이 정한 ID를 티켓 ID로 쓴다.
+//  3. 그 ID로 Store에 저장한다. 1과 3 사이에 같은 플레이어의 다른 요청이 티켓을 만들었으면 여기서 거절된다.
+//  4. 마지막에 대기열 티켓을 켠다.
 //
 // 켜는 일을 맨 끝에 두어서, Store에 없거나 거절된 티켓이 대기열에서 매칭되는 일이 없다.
-// 2에서 끝나면 대기열 티켓은 꺼진 채로 남았다가 수명이 지나 지워진다(대기열에는 지우는 기능이 없다).
+// 3에서 끝나면 대기열 티켓은 꺼진 채로 남았다가 수명이 지나 지워진다(대기열에는 지우는 기능이 없다).
+// 1이 없으면 클라이언트가 CreateTicket을 되풀이할 때마다 이런 티켓이 하나씩 쌓인다.
+// 1은 읽기만 하는 검사라 동시에 온 요청은 둘 다 지나갈 수 있고, 그때만 3이 거절한다.
 func (s *Service) Create(ctx context.Context, playerID, gameMode string) (*Ticket, error) {
 	mode, ok := s.modes.Get(gameMode)
 	if !ok {
@@ -62,6 +65,17 @@ func (s *Service) Create(ctx context.Context, playerID, gameMode string) (*Ticke
 	}
 
 	now := s.clock.Now()
+	// 플레이어에게 진행 중인 티켓이 있으면 om-core를 부르지 않고 바로 거절한다.
+	active, err := s.store.ActiveTicket(ctx, playerID)
+	if err != nil {
+		return nil, fmt.Errorf("check active ticket: %w", err)
+	}
+	// 단, 대기 시간(queueTimeout)이 지난 티켓은 거절하지 않고 넘어간다. Redis에는 아직 Queued로
+	// 남아 있지만 om-core에서는 이미 지워진 티켓이다. 아래 TryAdd 다음에 Expired로 바꾸고 새 티켓을 저장한다.
+	if active != nil && !s.timedOut(active, now) {
+		return nil, &AlreadyQueuedError{Existing: active}
+	}
+
 	id, err := s.queue.Create(ctx, NewTicket("", playerID, mode.Name, now), now.Add(s.queueTimeout))
 	if err != nil {
 		return nil, fmt.Errorf("create queue ticket: %w", err)

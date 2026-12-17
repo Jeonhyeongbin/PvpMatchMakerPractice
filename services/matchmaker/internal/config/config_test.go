@@ -130,6 +130,10 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 			yaml:    "matchmaking:\n  allocationTimeout: 0s\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
 			wantErr: "allocationTimeout must be positive",
 		},
+		"zero match timeout": {
+			yaml:    "matchmaking:\n  matchTimeout: 0s\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
+			wantErr: "matchTimeout must be positive",
+		},
 		"sub-second ticket retention": {
 			yaml:    "matchmaking:\n  ticketRetention: 500ms\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
 			wantErr: "ticketRetention must be at least 1s",

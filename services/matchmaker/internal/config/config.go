@@ -53,6 +53,7 @@ type MatchmakingConfig struct {
 	// 끝난 티켓을 조회용으로 보관하는 시간. Redis EXPIRE로 지우므로 1초 단위다.
 	TicketRetention   Duration                  `json:"ticketRetention"`
 	AllocationTimeout Duration                  `json:"allocationTimeout"`
+	MatchTimeout      Duration                  `json:"matchTimeout"`
 	NoCapacityBackoff Duration                  `json:"noCapacityBackoff"`
 	GameModes         map[string]GameModeConfig `json:"gameModes"`
 }
@@ -119,6 +120,7 @@ func Default() Config {
 			IdleTimeout:       Duration(30 * time.Second),
 			TicketRetention:   Duration(300 * time.Second),
 			AllocationTimeout: Duration(10 * time.Second),
+			MatchTimeout:      Duration(5 * time.Second),
 			NoCapacityBackoff: Duration(2 * time.Second),
 		},
 		Redis:     RedisConfig{Addr: "127.0.0.1:6379"},
@@ -214,6 +216,7 @@ func (c Config) MatchmakingOptions() matchmaking.Options {
 		QueueTimeout:      time.Duration(m.QueueTimeout),
 		IdleTimeout:       time.Duration(m.IdleTimeout),
 		AllocationTimeout: time.Duration(m.AllocationTimeout),
+		MatchTimeout:      time.Duration(m.MatchTimeout),
 		NoCapacityBackoff: time.Duration(m.NoCapacityBackoff),
 		GameModes:         modes,
 	}

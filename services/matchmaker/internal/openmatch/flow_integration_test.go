@@ -75,6 +75,7 @@ func newFlow(t *testing.T, opts matchmaking.GameModeOptions, queueTimeout time.D
 	engineOpts := matchmaking.Options{
 		QueueTimeout:      queueTimeout,
 		AllocationTimeout: 10 * time.Second,
+		MatchTimeout:      5 * time.Second,
 		NoCapacityBackoff: 200 * time.Millisecond,
 	}
 	m := metrics.New(prometheus.NewRegistry())

@@ -107,7 +107,11 @@ type harnessOpts struct {
 	idleTimeout time.Duration
 	// 0이면 10초. 시간 초과 테스트에서만 짧게 줄인다.
 	allocationTimeout time.Duration
-	router            routing.Router
+	// 0이면 5초. om-core 응답 없음 테스트에서만 짧게 줄인다.
+	matchTimeout time.Duration
+	// nil이 아니면 엔진이 FakeQueue 대신 이 함수가 돌려준 대기열을 쓴다(서비스는 그대로 FakeQueue).
+	wrapQueue func(*FakeQueue) Queue
+	router    routing.Router
 }
 
 func newHarness(t *testing.T, o harnessOpts) *harness {
@@ -127,12 +131,16 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	if o.allocationTimeout == 0 {
 		o.allocationTimeout = 10 * time.Second
 	}
+	if o.matchTimeout == 0 {
+		o.matchTimeout = 5 * time.Second
+	}
 
 	opts := Options{
 		TickInterval:      500 * time.Millisecond,
 		QueueTimeout:      testQueueTimeout,
 		IdleTimeout:       o.idleTimeout,
 		AllocationTimeout: o.allocationTimeout,
+		MatchTimeout:      o.matchTimeout,
 		NoCapacityBackoff: 2 * time.Second,
 		GameModes: map[string]GameModeOptions{
 			testMode: {
@@ -155,7 +163,11 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	m := metrics.New(prometheus.NewRegistry())
 	log := slog.New(slog.DiscardHandler)
 	h.svc = NewService(h.store, h.queue, h.modes, opts.QueueTimeout, h.clock, m, log)
-	h.engine = NewEngine(h.modes, h.store, h.queue, h.allocator, o.router, opts, h.clock, m, log)
+	var engineQueue Queue = h.queue
+	if o.wrapQueue != nil {
+		engineQueue = o.wrapQueue(h.queue)
+	}
+	h.engine = NewEngine(h.modes, h.store, engineQueue, h.allocator, o.router, opts, h.clock, m, log)
 	return h
 }
 

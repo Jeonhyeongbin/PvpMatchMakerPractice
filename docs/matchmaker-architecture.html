@@ -239,7 +239,7 @@ li{margin-bottom:6px}
 <section class="band alt" id="flow">
   <div class="wrap">
     <h2>티켓 하나가 매칭되기까지</h2>
-    <p>CreateTicket은 om-core에 꺼진 티켓을 만들고, om-core가 정한 ID로 Redis에 저장한 뒤, 마지막에 om-core에서 켜고 바로 돌아온다. 켜는 일을 맨 끝에 두어 Redis에 없거나 거절된 티켓이 매칭되지 않게 한다. 할당은 요청과 무관한 시점에 매칭 루프가 처리하고, 클라이언트는 다음 GetTicket 폴링에서 결과를 읽는다.</p>
+    <p>CreateTicket은 먼저 Redis에서 그 플레이어의 진행 중인 티켓을 찾아, 있으면 om-core를 부르지 않고 바로 거절한다(om-core에는 티켓을 지우는 API가 없어서, 거절할 요청마다 티켓을 만들면 꺼진 티켓이 <code>queueTimeout</code>까지 쌓인다). 없으면 om-core에 꺼진 티켓을 만들고, om-core가 정한 ID로 Redis에 저장한 뒤, 마지막에 om-core에서 켜고 바로 돌아온다. 켜는 일을 맨 끝에 두어 Redis에 없거나 거절된 티켓이 매칭되지 않게 한다. 같은 플레이어의 요청이 동시에 와서 앞의 검사를 둘 다 지나가면 Redis 저장(<code>TryAdd</code>의 Lua)이 하나만 받는다. 할당은 요청과 무관한 시점에 매칭 루프가 처리하고, 클라이언트는 다음 GetTicket 폴링에서 결과를 읽는다.</p>
     <figure style="margin:0">
       <div class="diagram"><svg id="seq" class="wide" role="img" aria-label="CreateTicket으로 om-core에 꺼진 티켓을 만들고 그 ID로 Redis에 저장한 뒤 om-core에서 켠다. 매칭 루프가 om-core에 매치를 요청하면 om-core가 MMF를 불러 매치를 만들고 그 티켓을 끈다. 엔진은 받은 티켓을 Allocating으로 바꾸고 Router와 Allocator를 거쳐 Agones에서 서버를 받은 뒤 티켓을 MATCHED로 바꾸고, 할당하지 못한 티켓은 om-core에서 다시 켠다. 클라이언트는 GetTicket으로 접속 정보를 받는다"></svg></div>
       <figcaption>Direct 모드에서는 Prepare가 빈 결과를 돌려주고, Endpoint가 게임 서버 주소를 그대로 넣는다. Quilkin 모드에서는 플레이어별 토큰을 만들고 프록시 주소를 넣는다. 마지막 Activate는 할당하지 못한 티켓이 있을 때만 부른다. 클라이언트는 게이트웨이의 HTTP/JSON을 쓰고, 게이트웨이가 이를 gRPC 호출로 바꾼다.</figcaption>
@@ -350,7 +350,10 @@ redis.call('HSET', KEYS[1], 'status', ARGV[2])
 }
 <span class="kw">return</span> matches</code></pre></div>
       <div class="code"><span class="file">internal/matchmaking/engine.go · processMode, allocateMatches (요약)</span><button class="cp" type="button">복사</button><pre><code><span class="cm">// 1) 매치 받기: om-core가 MMF를 불러 매치를 만들고, 매치에 든 티켓을 끈다.</span>
-matches, err := e.queue.Matches(ctx, mode)
+<span class="cm">//    om-core가 응답하지 않아도 매칭 루프가 멈추지 않도록 matchTimeout(5초)을 건다.</span>
+matchCtx, cancel := context.WithTimeout(ctx, e.opts.MatchTimeout)
+matches, err := e.queue.Matches(matchCtx, mode)
+cancel()
 <span class="cm">// 2) 할당: Redis만 바꾼다. 다시 켜지 않을 티켓을 done에 적는다.</span>
 done := make(<span class="kw">map</span>[string]bool)
 err = errors.Join(err, e.allocateMatches(ctx, mode, matches, done))
@@ -388,7 +391,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
       <h3>틱마다 세 단계로 om-core와 Redis를 맞춘다</h3>
       <p>om-core는 매치에 넣은 티켓을 스스로 끈다. 그래서 할당하지 못한 티켓을 그대로 두면 Redis에서는 Queued인데 om-core에서는 꺼져 있어, <code>queueTimeout</code>(120초)에 만료될 때까지 매치에 나오지 않는다. 엔진의 <code>processMode</code>가 이것을 틱 안에서 바로잡는다.</p>
       <ol>
-        <li><b>매치 받기.</b> <code>Queue.Matches</code>가 om-core에 매칭을 요청한다. 오류가 나도 그 전에 받은 매치는 함께 온다. 이미 꺼졌으므로 버리지 않고 처리한다.</li>
+        <li><b>매치 받기.</b> <code>Queue.Matches</code>가 om-core에 매칭을 요청한다. 오류가 나도 그 전에 받은 매치는 함께 온다. 이미 꺼졌으므로 버리지 않고 처리한다. 호출 한 번은 <code>matchTimeout</code>(5초)까지만 기다린다. <code>RunOnce</code>는 모든 모드가 끝나기를 기다리므로, 제한이 없으면 om-core가 응답하지 않을 때 매칭 루프 전체가 멈춘다. 시간 제한에 걸려도 그때까지 받은 매치는 같은 방법으로 처리하고, 다음 틱에 다시 요청한다.</li>
         <li><b>할당.</b> 매치마다 티켓을 Queued → Allocating으로 꺼내 할당한다. 이때는 Redis만 바꾼다. 꺼내기 직전에 조회가 <code>idleTimeout</code>(30초) 넘게 끊긴 티켓은 꺼내지 않고 Expired로 바꾼다. 할당한 티켓, 전이에서 걸러진 티켓, 조회가 끊겨 만료한 티켓을 <code>done</code>에 적는다. 할당에 실패하거나 인원이 모자라면 꺼낸 티켓을 Queued로 되돌리고, 남은 매치는 두고 멈춘다.</li>
         <li><b>다시 켜기.</b> 받은 티켓 가운데 <code>done</code>에 없는 것을 om-core에서 한 번에 켠다. 이 티켓들은 다음 틱에 다시 매치에 나온다. 서비스가 멈추는 중에도 켜도록 2초짜리 정리용 <code>ctx</code>를 쓴다.</li>
       </ol>
@@ -605,11 +608,11 @@ allocated, err := e.allocateMatch(ctx, mode, players)
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
       <tbody>
-        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 할당 오류는 대기열로, 실패가 계속되면 매치에 더 나오지 않고 조회하면 만료, 할당 시간 초과, 종료 중 끊긴 할당은 백오프 없음, 대기 시간이 지나면 조회할 때 만료, 보관 기간 뒤 삭제, 할당 요청 내용, Direct·Quilkin 라우팅, 할당하지 못한 티켓 다시 켜기(실패한 매치, 남은 매치, 인원 부족, 종료 중), 매치 받기 오류, 다시 켜기 실패 보고</td></tr>
+        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 할당 오류는 대기열로, 실패가 계속되면 매치에 더 나오지 않고 조회하면 만료, 할당 시간 초과, 종료 중 끊긴 할당은 백오프 없음, 대기 시간이 지나면 조회할 때 만료, 보관 기간 뒤 삭제, 할당 요청 내용, Direct·Quilkin 라우팅, 할당하지 못한 티켓 다시 켜기(실패한 매치, 남은 매치, 인원 부족, 종료 중), 매치 받기 오류, 다시 켜기 실패 보고, om-core가 응답하지 않아도 <code>matchTimeout</code> 뒤 틱이 끝남</td></tr>
         <tr><td><code>match_test.go</code></td><td>매칭 규칙 테이블 테스트(대기 없음, 최소 인원 미만, 최대 대기 전후, 만석, 두 묶음, 남은 무리의 대기 기준), 입력 불변, 결과 슬라이스 용량 분리</td></tr>
         <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓은 매치에서 꺼낼 때 만료(할당하지 않고 다시 켜지 않음)와 재등록, 폴링 중인 티켓은 매칭됨, 떠난 플레이어가 든 매치는 깨지고 다음 매칭에서 나머지끼리 묶임, <code>idleTimeout: 0</code>으로 끄기</td></tr>
-        <tr><td><code>store_test.go</code></td><td>Lua 스크립트마다 동작(중복 거절, 상태 전이, 끝난 시각, 하트비트, 할당), 보관 기간 뒤 삭제하되 같은 플레이어의 새 티켓은 유지, 아무도 조회하지 않은 대기 티켓은 queueTimeout + 보관 기간 뒤 삭제, 취소·할당 시작 경합 200회</td></tr>
-        <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회, om-core 티켓 ID를 그대로 쓰고 켜기, 거절된 생성은 꺼진 채로, 대기 시간이 지난 옛 티켓은 다시 참가할 때 만료, om-core 생성 실패, 켜기 실패는 Failed, 취소하면 끄기, 끄기에 실패해도 취소는 성공</td></tr>
+        <tr><td><code>store_test.go</code></td><td>Lua 스크립트마다 동작(중복 거절, 상태 전이, 끝난 시각, 하트비트, 할당), 플레이어의 진행 중인 티켓 찾기, 보관 기간 뒤 삭제하되 같은 플레이어의 새 티켓은 유지, 아무도 조회하지 않은 대기 티켓은 queueTimeout + 보관 기간 뒤 삭제, 취소·할당 시작 경합 200회</td></tr>
+        <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회, om-core 티켓 ID를 그대로 쓰고 켜기, 거절된 생성은 om-core에 티켓을 만들지 않음, 대기 시간이 지난 옛 티켓은 다시 참가할 때 만료, om-core 생성 실패, 켜기 실패는 Failed, 취소하면 끄기, 끄기에 실패해도 취소는 성공</td></tr>
         <tr><td><code>fake_queue_test.go</code></td><td><code>FakeQueue</code>가 약속을 지키는지: 켜진 티켓만 매칭하고 끄기, 생성 순서, 끄기, 게임 모드별 매칭, 만료, 모르는 ID 무시, 오류 주입</td></tr>
         <tr><td><code>mmf_test.go</code></td><td>생성 시각 순 정렬과 같은 시각은 티켓 ID 순, 다른 모드 티켓 제외, 매치에 못 든 티켓은 빼기, 조각 모으기, 대소문자 무시, 없는 모드 거절, 풀 크기를 대기 인원 지표로, 매칭 규칙 패닉 복구, 티켓 변환 왕복</td></tr>
         <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 91개에 들지 않고 CI에서도 돌지 않는다</td></tr>
@@ -617,7 +620,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>)과 miniredis·<code>FakeQueue</code> 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 저장소 오류는 INTERNAL, 헬스 체크와 지표</td></tr>
         <tr><td><code>interceptors_test.go</code></td><td>게이트웨이 요청 ID를 로그에 남기기, 성공한 폴링은 Debug로, 서버 오류는 Warn으로</td></tr>
-        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정과 Redis 주소, Redis Service, 잘못된 설정 열두 가지</td></tr>
+        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정과 Redis 주소, Redis Service, 잘못된 설정 열세 가지</td></tr>
       </tbody>
     </table>
     <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 GitHub Actions의 Linux CI(<code>.github/workflows/ci.yml</code>)에서 돌린다.</p>

@@ -81,6 +81,7 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 | `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 본다 (기본 30s, `0s`면 끔). 그 티켓이 매치에 나오면 매칭 루프가 꺼낼 때 서버를 할당하지 않고 `EXPIRED`로 만든다. 같은 매치의 남은 인원이 `minPlayers`보다 적으면 그 매치는 깨지고 남은 플레이어는 다음 매칭을 기다린다. 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
 | `matchmaking.ticketRetention` | 끝난 티켓을 지우기 전까지 보관하는 시간. 이 시간 안에는 `GetTicket`으로 결과를 볼 수 있다 (기본 300s, 1초 이상). Redis `EXPIRE`로 지운다 |
 | `matchmaking.allocationTimeout` | Agones 할당 호출 한 번을 기다리는 최대 시간 (기본 10s). 넘으면 실패로 보고 플레이어를 대기열로 돌려보낸다. Kubernetes API가 멈춰도 매칭 루프가 함께 멈추지 않게 한다 |
+| `matchmaking.matchTimeout` | om-core에서 한 게임 모드의 매치를 받는 호출 한 번을 기다리는 최대 시간 (기본 5s). 넘으면 그때까지 받은 매치만 처리하고 다음 틱에 다시 요청한다. om-core가 응답하지 않아도 매칭 루프 전체가 함께 멈추지 않게 한다 |
 | `matchmaking.noCapacityBackoff` | 할당에 성공하지 못했을 때 그 모드의 할당을 쉬는 시간 (기본 2s). 빈 서버 없음, 오류, 시간 초과 모두 같다. 실패가 계속되면 `queueTimeout`이 지난 티켓은 매치에 더 나오지 않고 `EXPIRED`가 된다 |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
 | `redis.addr`, `redis.db` | 티켓 상태를 두는 Redis (기본 `127.0.0.1:6379`, DB 0). 비밀번호는 파일에 적지 않고 환경 변수 `REDIS_PASSWORD`로 넘긴다. Redis Cluster는 지원하지 않는다 |
