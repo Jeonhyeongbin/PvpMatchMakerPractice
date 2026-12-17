@@ -6,18 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
 // Redis 키 이름. lua/lib.lua와 lua/try_add.lua 안의 이름과 같아야 한다.
+// 대기열(누가 기다리는지, 누구와 매칭할지)은 om-core가 맡으므로 Redis에는 두지 않는다.
 const (
 	keyTicket = "mm:ticket:" // Hash: 티켓 필드
 	keyPlayer = "mm:player:" // String: 그 플레이어의 가장 최근 티켓 ID
-	keyQueue  = "mm:queue:"  // Sorted Set: 게임 모드의 Queued 티켓. 점수는 생성 시각(ms)
-	keySeq    = "mm:seq"     // String: 티켓 순번 카운터. 같은 시각 티켓의 순서를 정한다
 )
 
 // Lua 스크립트. 각 스크립트 앞에 공통 함수(lib.lua)를 붙여 하나로 실행한다.
@@ -41,18 +39,18 @@ var (
 	scriptTouch      = redis.NewScript(luaLib + luaTouch)
 )
 
-// Store는 티켓과 대기열을 Redis에 두는 저장소다. 여러 매치메이커 인스턴스가 같은 Redis를 함께 쓸 수 있다.
+// Store는 티켓 상태(상태, 접속 정보, 마지막 조회 시각)를 Redis에 두는 저장소다.
+// 여러 매치메이커 인스턴스가 같은 Redis를 함께 쓸 수 있다.
 //
 // 상태를 바꾸는 메서드는 모두 Lua 스크립트 하나로 실행된다. Redis는 스크립트 하나를 끝까지 실행한 뒤에야
-// 다른 명령을 받으므로, "상태 확인 → 변경 → 대기열 고치기"가 다른 요청과 섞이지 않는다.
-// 대기열은 상태의 색인이다. Queued 티켓만 대기열에 있고, 상태를 바꾸는 스크립트가 대기열도 함께 고친다.
+// 다른 명령을 받으므로, "상태 확인 → 변경"이 다른 요청과 섞이지 않는다.
 //
 // 대기 티켓에는 만들 때 수명(queueTimeout + 보관 기간)을 건다. 끝난 상태가 되면 보관 기간으로 다시 건다.
 // 그래서 끝난 티켓은 보관 기간이 지나면, 아무도 조회하지 않아 대기 상태로 남은 티켓(클라이언트가 사라졌다)이나
 // 할당 중에 갇힌 티켓은 처음 수명이 지나면 Redis가 EXPIRE로 지운다.
 // 시각은 밀리초로 저장한다. Lua의 숫자는 double이라 나노초를 정확히 담지 못한다.
 //
-// Get과 Queued가 돌려주는 티켓은 읽은 시점의 사본이다. 바꿔도 Redis에는 반영되지 않는다.
+// Get이 돌려주는 티켓은 읽은 시점의 사본이다. 바꿔도 Redis에는 반영되지 않는다.
 type Store struct {
 	rdb          redis.UniversalClient
 	queueTimeout time.Duration
@@ -69,11 +67,11 @@ func seconds(d time.Duration) int64 {
 	return max(int64(d/time.Second), 1)
 }
 
-// TryAdd는 플레이어에게 진행 중인 티켓이 없을 때만 티켓을 저장하고 대기열에 넣는다.
+// TryAdd는 플레이어에게 진행 중인 티켓이 없을 때만 티켓을 저장한다.
 // 티켓과 플레이어 키에는 대기 티켓의 수명(queueTimeout + 보관 기간)을 건다.
 // 이미 진행 중인 티켓이 있으면 그 티켓과 false를 돌려준다.
 func (s *Store) TryAdd(ctx context.Context, t *Ticket) (existing *Ticket, ok bool, err error) {
-	keys := []string{keyPlayer + t.PlayerID, keyTicket + t.ID, keyQueue + t.GameMode, keySeq}
+	keys := []string{keyPlayer + t.PlayerID, keyTicket + t.ID}
 	res, err := scriptTryAdd.Run(ctx, s.rdb, keys, t.ID, t.PlayerID, t.GameMode, t.CreatedAt.UnixMilli(),
 		seconds(s.queueTimeout+s.retention)).Slice()
 	if err != nil {
@@ -113,8 +111,7 @@ func (s *Store) Touch(ctx context.Context, id string, now time.Time) error {
 	return nil
 }
 
-// Transition은 티켓 상태가 from일 때만 to로 바꾸고, 성공 여부와 지금 상태를 돌려준다.
-// 대기열도 같은 스크립트 안에서 고친다. 없으면 ErrTicketNotFound.
+// Transition은 티켓 상태가 from일 때만 to로 바꾸고, 성공 여부와 지금 상태를 돌려준다. 없으면 ErrTicketNotFound.
 func (s *Store) Transition(ctx context.Context, id string, from, to Status, now time.Time) (bool, Status, error) {
 	res, err := scriptTransition.Run(ctx, s.rdb, []string{keyTicket + id},
 		from.String(), to.String(), now.UnixMilli(), seconds(s.retention)).Slice()
@@ -143,48 +140,6 @@ func (s *Store) Assign(ctx context.Context, id string, a Assignment, now time.Ti
 		return false, ErrTicketNotFound
 	}
 	return res == 1, nil
-}
-
-// Queued는 게임 모드의 대기 티켓을 대기열 순서(생성 시각, 같으면 만든 순서)로 돌려준다.
-// 대기열에서 ID를 읽은 뒤 티켓을 파이프라인으로 한 번에 읽는다. 두 읽기 사이에 상태가 바뀐 티켓은
-// Queued가 아닌 상태로 들어 있을 수 있다. 엔진은 Transition으로 다시 확인하므로 문제없다.
-func (s *Store) Queued(ctx context.Context, gameMode string) ([]*Ticket, error) {
-	members, err := s.rdb.ZRange(ctx, keyQueue+gameMode, 0, -1).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis read %s queue: %w", gameMode, err)
-	}
-	if len(members) == 0 {
-		return nil, nil
-	}
-
-	pipe := s.rdb.Pipeline()
-	cmds := make([]*redis.MapStringStringCmd, len(members))
-	for i, m := range members {
-		cmds[i] = pipe.HGetAll(ctx, keyTicket+memberTicketID(m))
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return nil, fmt.Errorf("redis read %s queue tickets: %w", gameMode, err)
-	}
-
-	out := make([]*Ticket, 0, len(members))
-	for _, cmd := range cmds {
-		h := cmd.Val()
-		if len(h) == 0 {
-			continue // 읽는 사이에 지워졌다.
-		}
-		t, err := ticketFromHash(h)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, nil
-}
-
-// memberTicketID는 대기열 멤버("순번:티켓ID")에서 티켓 ID를 꺼낸다.
-func memberTicketID(member string) string {
-	_, id, _ := strings.Cut(member, ":")
-	return id
 }
 
 // ticketFromHash는 Redis Hash를 Ticket으로 바꾼다.

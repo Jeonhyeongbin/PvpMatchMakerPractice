@@ -123,7 +123,7 @@ li{margin-bottom:6px}
       <div><b>4</b><span>gRPC 메서드</span></div>
       <div><b>6</b><span>티켓 상태</span></div>
       <div><b>2쌍</b><span>교체 가능한 구현</span></div>
-      <div><b>94</b><span>통과한 테스트</span></div>
+      <div><b>91</b><span>통과한 테스트</span></div>
     </div>
   </div>
 </header>
@@ -174,8 +174,8 @@ li{margin-bottom:6px}
 
           <rect class="bx" x="215" y="215" width="400" height="72" rx="6"/>
           <text class="ti" x="415" y="241" text-anchor="middle">Store · Redis</text>
-          <text class="su" x="415" y="260" text-anchor="middle">티켓 Hash · 플레이어별 진행 중 티켓 · 끝난 티켓은 EXPIRE</text>
-          <text class="su" x="415" y="277" text-anchor="middle">모드별 대기열 (만료 검사와 대기 인원 지표에만)</text>
+          <text class="su" x="415" y="260" text-anchor="middle">티켓 Hash(상태 · 접속 정보 · 마지막 조회) · 플레이어별 진행 중 티켓</text>
+          <text class="su" x="415" y="277" text-anchor="middle">대기 티켓은 수명, 끝난 티켓은 보관 기간 뒤 EXPIRE</text>
 
           <rect class="bx ext" x="700" y="215" width="375" height="72" rx="6"/>
           <text class="ti" x="887" y="241" text-anchor="middle">om-core · Open Match 2</text>
@@ -220,9 +220,9 @@ li{margin-bottom:6px}
           <text class="lbc" x="437" y="427" text-anchor="middle">틱</text>
           <line class="arc" x1="520" y1="400" x2="520" y2="289" marker-end="url(#mc)"/>
           <text class="lbc" x="510" y="318" text-anchor="end">Transition · Assign</text>
-          <text class="lbc" x="510" y="334" text-anchor="end">Queued (만료·지표, 읽기만)</text>
+          <text class="lbc" x="510" y="334" text-anchor="end">Get (꺼낼 때 조회 끊김 검사)</text>
           <line class="arc" x1="610" y1="400" x2="800" y2="289" marker-end="url(#mc)"/>
-          <text class="lbc" x="745" y="330">Matches · Activate · Deactivate</text>
+          <text class="lbc" x="745" y="330">Matches · Activate</text>
           <line class="arc" x1="640" y1="420" x2="728" y2="406" marker-end="url(#mc)"/>
           <text class="lbc" x="684" y="398" text-anchor="middle">Prepare</text>
           <line class="arc" x1="640" y1="452" x2="728" y2="480" marker-end="url(#mc)"/>
@@ -250,8 +250,8 @@ li{margin-bottom:6px}
 <section class="band" id="states">
   <div class="wrap">
     <h2>티켓은 여섯 상태 중 하나이고, 전이는 원자적이다</h2>
-    <p>상태는 <code>Store</code>의 메서드(<code>Transition</code>, <code>Assign</code>, <code>ExpireIfIdle</code>)로만 바뀐다. 서비스와 엔진이 받아 온 티켓은 Redis에서 읽은 사본이라 읽기만 한다. 각 메서드는 Redis에서 Lua 스크립트 하나로 실행된다. Redis는 스크립트 하나를 끝까지 실행한 뒤에야 다음 명령을 받으므로, "지금 상태가 X일 때만 Y로"를 확인하고 바꾸는 사이에 다른 요청이 끼어들지 못한다. 두 고루틴이든 두 매치메이커 프로세스든 같은 티켓을 동시에 바꾸려 하면 하나만 성공한다.</p>
-    <p>Redis 대기열(<code>mm:queue:{mode}</code>)은 상태의 색인이다. Queued인 티켓만 대기열에 있고, Queued에서 나가거나 들어오는 전이가 같은 스크립트 안에서 대기열도 고친다. 그래서 상태와 대기열이 어긋나는 순간이 없다. 이 대기열은 만료할 티켓을 찾고 대기 인원을 셀 때만 읽는다. 매치는 om-core에서 받는다.</p>
+    <p>상태는 <code>Store</code>의 메서드(<code>Transition</code>, <code>Assign</code>, <code>Touch</code>)로만 바뀐다. 서비스와 엔진이 받아 온 티켓은 Redis에서 읽은 사본이라 읽기만 한다. 각 메서드는 Redis에서 Lua 스크립트 하나로 실행된다. Redis는 스크립트 하나를 끝까지 실행한 뒤에야 다음 명령을 받으므로, "지금 상태가 X일 때만 Y로"를 확인하고 바꾸는 사이에 다른 요청이 끼어들지 못한다. 두 고루틴이든 두 매치메이커 프로세스든 같은 티켓을 동시에 바꾸려 하면 하나만 성공한다. 동시에 일어나도 결과가 틀리면 안 되는 것만 Lua로 두고, 틈이 생겨도 피해가 작은 판단은 Go에서 한다. 조회 끊김 검사가 그렇다. 엔진이 <code>Get</code>으로 마지막 조회 시각을 읽고 <code>Transition</code>으로 바꾼다. 그 사이에 조회가 들어오면 방금 조회한 티켓을 만료할 수 있지만, 30초 동안 조회가 없다가 하필 그 순간인 경우뿐이고 다시 참가하면 된다.</p>
+    <p>Redis에는 대기열이 없다. 누가 기다리는지, 누구와 매칭할지는 om-core가 맡고, Redis에는 티켓마다 상태와 접속 정보, 마지막 조회 시각만 있다. om-core에는 대기 티켓을 읽는 API가 없으므로, 만료할 티켓을 미리 찾아다니지 않고 티켓을 만질 때 검사한다. 조회가 끊긴 티켓은 엔진이 매치에서 꺼낼 때, 대기 시간이 지난 티켓은 서비스가 그 티켓을 읽을 때(조회, 같은 플레이어의 새 티켓) Expired로 바꾼다. 아무도 만지지 않는 티켓은 om-core가 만료 시각에 지우고, Redis는 만들 때 건 수명이 지나면 지운다.</p>
     <p>om-core 쪽 티켓은 켜짐/꺼짐만 바뀐다. Redis에서 Queued인 티켓만 om-core에서 켜져 있도록 맞추고, 상태를 바꿀 때는 Redis를 먼저 바꾸고 om-core에 반영한다.</p>
     <figure style="margin:0">
       <div class="diagram">
@@ -274,7 +274,7 @@ li{margin-bottom:6px}
           <line class="ar" x1="270" y1="150" x2="182" y2="86" marker-end="url(#m)"/>
           <text class="lb" x="228" y="104" text-anchor="middle">CancelTicket</text>
           <line class="ar" x1="270" y1="172" x2="182" y2="236" marker-end="url(#m)"/>
-          <text class="lb" x="236" y="232" text-anchor="middle">시간 초과</text>
+          <text class="lb" x="236" y="232" text-anchor="middle">시간 초과 · 조회 끊김</text>
           <line class="arc" x1="430" y1="160" x2="588" y2="160" marker-end="url(#mc)"/>
           <text class="lbc" x="510" y="150" text-anchor="middle">할당 시작</text>
           <line class="arc" x1="750" y1="150" x2="898" y2="84" marker-end="url(#mc)"/>
@@ -283,18 +283,18 @@ li{margin-bottom:6px}
           <text class="lbw" x="510" y="300" text-anchor="middle">할당 실패(용량 부족 · 오류 · 시간 초과): Queued로, 틱 끝에서 om-core에서 다시 켬</text>
         </svg>
       </div>
-      <figcaption>점선 상자(Cancelled, Expired, Failed)와 Matched가 끝난 상태다. 할당 실패가 계속되면 대기 120초가 지나 Expired로 끝난다. Failed는 CreateTicket이 om-core에서 티켓을 켜지 못했을 때만 생기고, 클라이언트는 티켓 ID 대신 오류를 받는다. 끝나면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남고, 그 뒤에는 Redis가 <code>EXPIRE</code>로 지운다. API에서는 <code>TICKET_STATUS_QUEUED</code>처럼 proto enum 이름으로 보인다.</figcaption>
+      <figcaption>점선 상자(Cancelled, Expired, Failed)와 Matched가 끝난 상태다. 할당 실패가 계속되면 대기 120초가 지나 om-core가 티켓을 지우고, 다음 조회에서 Expired가 된다. Failed는 CreateTicket이 om-core에서 티켓을 켜지 못했을 때만 생기고, 클라이언트는 티켓 ID 대신 오류를 받는다. 끝나면 플레이어는 다시 티켓을 만들 수 있고, 티켓 자체는 보관 기간(기본 300초) 동안 조회용으로 남고, 그 뒤에는 Redis가 <code>EXPIRE</code>로 지운다. API에서는 <code>TICKET_STATUS_QUEUED</code>처럼 proto enum 이름으로 보인다.</figcaption>
     </figure>
     <div class="cols" style="margin-top:22px">
       <table class="stack">
         <thead><tr><th>전이</th><th>Store 메서드</th><th>누가 호출하나</th></tr></thead>
         <tbody>
-          <tr><td class="nw">Queued → Allocating</td><td><code>Transition</code></td><td>엔진 (om-core에서 받은 매치의 티켓. Redis 대기열에서도 빠진다)</td></tr>
+          <tr><td class="nw">Queued → Allocating</td><td><code>Transition</code></td><td>엔진 (om-core에서 받은 매치의 티켓)</td></tr>
           <tr><td class="nw">Allocating → Matched</td><td><code>Assign</code></td><td>엔진 (할당 성공, 접속 정보도 함께 기록)</td></tr>
-          <tr><td class="nw">Allocating → Queued</td><td><code>Transition</code></td><td>엔진 (할당 실패: 용량 부족, 오류, 시간 초과. Redis 대기열로 돌아가고, 틱 끝에서 om-core에서도 다시 켠다)</td></tr>
+          <tr><td class="nw">Allocating → Queued</td><td><code>Transition</code></td><td>엔진 (할당 실패: 용량 부족, 오류, 시간 초과. 틱 끝에서 om-core에서도 다시 켠다)</td></tr>
           <tr><td class="nw">Queued → Cancelled</td><td><code>Transition</code></td><td>Service (CancelTicket. om-core에서도 끈다)</td></tr>
-          <tr><td class="nw">Queued → Expired</td><td><code>Transition</code></td><td>엔진 (대기 120초 초과. om-core에서도 끈다)</td></tr>
-          <tr><td class="nw">Queued → Expired</td><td><code>ExpireIfIdle</code></td><td>엔진 (조회가 30초 넘게 끊김. om-core에서도 끈다)</td></tr>
+          <tr><td class="nw">Queued → Expired</td><td><code>Transition</code></td><td>Service (대기 120초 초과. GetTicket이나 같은 플레이어의 CreateTicket이 읽을 때. om-core는 같은 때 스스로 지운다)</td></tr>
+          <tr><td class="nw">Queued → Expired</td><td><code>Transition</code></td><td>엔진 (조회가 30초 넘게 끊긴 티켓이 매치에 나왔을 때 꺼내지 않고. <code>Get</code>으로 마지막 조회 시각을 읽어 검사한다. om-core에서는 이미 꺼져 있다)</td></tr>
           <tr><td class="nw">Queued → Failed</td><td><code>Transition</code></td><td>Service (CreateTicket에서 om-core 켜기 실패)</td></tr>
         </tbody>
       </table>
@@ -304,13 +304,6 @@ li{margin-bottom:6px}
 <span class="kw">if</span> current ~= ARGV[1] <span class="kw">then return</span> {0, current} <span class="kw">end</span> <span class="cm">-- 지금 상태가 from이 아님</span>
 
 redis.call('HSET', KEYS[1], 'status', ARGV[2])
-<span class="kw">local</span> member = redis.call('HGET', KEYS[1], 'member')
-<span class="kw">if</span> ARGV[1] == 'Queued' <span class="kw">then</span> <span class="cm">-- 대기열에서 나감</span>
-  redis.call('ZREM', queue_key(KEYS[1]), member)
-<span class="kw">end</span>
-<span class="kw">if</span> ARGV[2] == 'Queued' <span class="kw">then</span> <span class="cm">-- 원래 자리(생성 시각)로 돌아옴</span>
-  redis.call('ZADD', queue_key(KEYS[1]), redis.call('HGET', KEYS[1], 'created'), member)
-<span class="kw">end</span>
 <span class="kw">if not</span> is_active(ARGV[2]) <span class="kw">then</span>
   complete(KEYS[1], ARGV[3], ARGV[4]) <span class="cm">-- 끝난 시각 기록 + EXPIRE</span>
 <span class="kw">end</span>
@@ -342,7 +335,7 @@ redis.call('HSET', KEYS[1], 'status', ARGV[2])
       <div class="rule">
         <div class="q"><i>95</i></div>
         <div class="why">대기 1명, minPlayers(2) 미만</div>
-        <div class="res t-bad">매치하지 않음. 120초가 지나면 Expired</div>
+        <div class="res t-bad">매치하지 않음. 120초가 지나면 om-core가 지우고, 조회하면 Expired</div>
       </div>
     </div>
     <div class="cols" style="margin-top:22px">
@@ -366,6 +359,10 @@ err = errors.Join(err, e.allocateMatches(ctx, mode, matches, done))
 
 <span class="cm">// allocateMatches: 매치마다</span>
 <span class="kw">for</span> _, t := <span class="kw">range</span> chosen {
+	<span class="kw">if</span> expired, _ := e.expireIfIdle(ctx, t, now); expired {
+		done[t.ID] = <span class="kw">true</span> <span class="cm">// 조회가 끊긴 플레이어는 꺼내지 않고 만료</span>
+		<span class="kw">continue</span>
+	}
 	ok, _, err := e.store.Transition(ctx, t.ID, StatusQueued, StatusAllocating, now)
 	<span class="cm">// (저장소 오류 처리 생략)</span>
 	<span class="kw">if</span> !ok {
@@ -392,10 +389,11 @@ allocated, err := e.allocateMatch(ctx, mode, players)
       <p>om-core는 매치에 넣은 티켓을 스스로 끈다. 그래서 할당하지 못한 티켓을 그대로 두면 Redis에서는 Queued인데 om-core에서는 꺼져 있어, <code>queueTimeout</code>(120초)에 만료될 때까지 매치에 나오지 않는다. 엔진의 <code>processMode</code>가 이것을 틱 안에서 바로잡는다.</p>
       <ol>
         <li><b>매치 받기.</b> <code>Queue.Matches</code>가 om-core에 매칭을 요청한다. 오류가 나도 그 전에 받은 매치는 함께 온다. 이미 꺼졌으므로 버리지 않고 처리한다.</li>
-        <li><b>할당.</b> 매치마다 티켓을 Queued → Allocating으로 꺼내 할당한다. 이때는 Redis만 바꾼다. 할당한 티켓과 전이에서 걸러진 티켓을 <code>done</code>에 적는다. 할당에 실패하거나 인원이 모자라면 꺼낸 티켓을 Queued로 되돌리고, 남은 매치는 두고 멈춘다.</li>
+        <li><b>할당.</b> 매치마다 티켓을 Queued → Allocating으로 꺼내 할당한다. 이때는 Redis만 바꾼다. 꺼내기 직전에 조회가 <code>idleTimeout</code>(30초) 넘게 끊긴 티켓은 꺼내지 않고 Expired로 바꾼다. 할당한 티켓, 전이에서 걸러진 티켓, 조회가 끊겨 만료한 티켓을 <code>done</code>에 적는다. 할당에 실패하거나 인원이 모자라면 꺼낸 티켓을 Queued로 되돌리고, 남은 매치는 두고 멈춘다.</li>
         <li><b>다시 켜기.</b> 받은 티켓 가운데 <code>done</code>에 없는 것을 om-core에서 한 번에 켠다. 이 티켓들은 다음 틱에 다시 매치에 나온다. 서비스가 멈추는 중에도 켜도록 2초짜리 정리용 <code>ctx</code>를 쓴다.</li>
       </ol>
-      <p>전이에서 걸러진 티켓은 매치가 만들어진 뒤 취소·만료돼 이미 Queued가 아니다. 이 티켓을 다시 켜면 om-core가 지울 때까지 매 틱 매치에 나왔다가 걸러지기를 되풀이하며 다른 티켓의 매치를 깬다. 그래서 <code>done</code>에 적어 뺀다. 다시 켜지 못하면 그 티켓은 <code>queueTimeout</code>에 만료될 때까지 매치에 나오지 않으므로 오류로 알린다. 만료한 티켓은 om-core에서 끄고, 끄지 못하면 경고만 남긴다(매치에 한 번 나왔다가 전이에서 걸러질 뿐이다).</p>
+      <p>전이에서 걸러진 티켓은 매치가 만들어진 뒤 취소·만료돼 이미 Queued가 아니다. 이 티켓을 다시 켜면 om-core가 지울 때까지 매 틱 매치에 나왔다가 걸러지기를 되풀이하며 다른 티켓의 매치를 깬다. 그래서 <code>done</code>에 적어 뺀다. 다시 켜지 못하면 그 티켓은 <code>queueTimeout</code>에 만료될 때까지 매치에 나오지 않으므로 오류로 알린다.</p>
+      <p>조회가 끊긴 플레이어는 매치에 나와야 알 수 있으므로, 그 플레이어가 든 매치는 남은 인원이 minPlayers보다 적으면 한 번 깨진다. 남은 플레이어는 다시 켜져 다음 매칭을 기다린다. 대기 티켓 목록을 따로 두지 않는 대신 치르는 값이다.</p>
     </div>
     <p style="margin-top:14px">대기 시간은 티켓이 처음 만들어진 시각부터 잰다. 할당에 실패해 다시 켜진 티켓도 원래 생성 시각을 유지하고 MMF가 생성 시각 순으로 정렬하므로, 다음 매칭에서 앞쪽에 선다.</p>
   </div>
@@ -411,7 +409,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
         <tbody>
           <tr><td><span class="tag t-ok">err == nil</span></td><td>전원 Matched, 접속 정보 기록, 플레이어 잠금 해제</td><td>같은 틱에서 바로 다음 매치 시도</td></tr>
           <tr><td><span class="tag t-mu">ErrNoCapacity</span></td><td>전원 Queued로 되돌리고, 틱 끝에서 om-core에서 다시 켠다. 생성 시각은 그대로라 원래 자리(생성 순)로 돌아간다. 그 틱의 남은 매치도 다시 켠다</td><td>2초 쉼 (Fleet 확장 대기)</td></tr>
-          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>용량 부족과 똑같이 전원 원래 자리로. 10초 시간 초과와 <code>Contention</code>도 여기에 든다. 실패가 계속되면 대기 120초가 지난 티켓부터 Expired</td><td>2초 쉼</td></tr>
+          <tr><td><span class="tag t-bad">그 밖의 err</span></td><td>용량 부족과 똑같이 전원 원래 자리로. 10초 시간 초과와 <code>Contention</code>도 여기에 든다. 실패가 계속되면 대기 120초가 지난 티켓은 om-core가 지워 매치에 더 나오지 않고, 조회하면 Expired</td><td>2초 쉼</td></tr>
         </tbody>
       </table>
       <div class="panel">
@@ -502,10 +500,9 @@ allocated, err := e.allocateMatch(ctx, mode, players)
       <table class="stack">
         <thead><tr><th>데이터</th><th>어디에</th><th>지키는 방식</th></tr></thead>
         <tbody>
-          <tr><td>티켓 상태 · 시각 · 접속 정보</td><td><code>mm:ticket:{id}</code> (Hash)</td><td>상태를 바꾸는 Lua 스크립트 (<code>transition</code>, <code>assign</code>, <code>expire_if_idle</code>, <code>touch</code>)</td></tr>
+          <tr><td>티켓 상태 · 시각 · 접속 정보 · 마지막 조회</td><td><code>mm:ticket:{id}</code> (Hash)</td><td>상태를 바꾸는 Lua 스크립트 (<code>transition</code>, <code>assign</code>, <code>touch</code>)</td></tr>
           <tr><td>플레이어당 진행 중 티켓 1개</td><td><code>mm:player:{playerId}</code></td><td><code>try_add.lua</code>가 확인과 저장을 한 번에</td></tr>
-          <tr><td>모드별 Redis 대기열 (만료 검사·대기 인원 지표용)</td><td><code>mm:queue:{mode}</code> (Sorted Set, 점수는 생성 시각)</td><td>상태 전이 스크립트가 함께 고친다 (Queued ⇔ 대기열에 있음)</td></tr>
-          <tr><td>매칭 대기열 (켜짐/꺼짐)</td><td>om-core</td><td>Redis를 먼저 바꾸고 반영한다. 매치에 든 티켓은 om-core가 끄고, 할당하지 못한 티켓은 엔진이 틱 끝에 다시 켠다</td></tr>
+          <tr><td>매칭 대기열 (누가 기다리는지, 켜짐/꺼짐)</td><td>om-core</td><td>Redis를 먼저 바꾸고 반영한다. 매치에 든 티켓은 om-core가 끄고, 할당하지 못한 티켓은 엔진이 틱 끝에 다시 켠다</td></tr>
           <tr><td>모드별 백오프 시각</td><td><code>Engine</code> (Go 메모리)</td><td><code>sync.Mutex</code> + map</td></tr>
         </tbody>
       </table>
@@ -516,7 +513,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
           <li>취소 쪽 <code>Transition(Queued → Cancelled)</code>이 먼저면 Cancelled가 되고, 엔진의 <code>Transition(Queued → Allocating)</code>은 실패해 그 티켓을 매치에서 뺀다. 다시 켜지도 않는다(<code>done</code>). 나머지 2명이 minPlayers 이상이면 2명으로 매치한다.</li>
           <li>엔진이 먼저면 Allocating이 되고, 취소 요청은 <code>FAILED_PRECONDITION</code>을 받는다.</li>
         </ul>
-        <p>이 경합은 테스트 네 개로 확인한다. 매치가 만들어진 뒤 취소된 티켓이 빠지는지, 취소와 할당 시작을 200번 동시에 일으켜 매번 하나만 이기는지, 취소와 대기열 되돌리기를 200번 동시에 일으켜도 상태와 대기열이 어긋나지 않는지, 같은 플레이어가 50번 동시에 요청해도 티켓이 하나만 생기는지.</p>
+        <p>이 경합은 테스트 세 개로 확인한다. 매치가 만들어진 뒤 취소된 티켓이 빠지는지, 취소와 할당 시작을 200번 동시에 일으켜 매번 하나만 이기는지, 같은 플레이어가 50번 동시에 요청해도 티켓이 하나만 생기는지.</p>
         <p>한 틱이나 gRPC 핸들러 하나, MMF 호출 하나가 패닉을 내도 <code>recover</code>로 잡아 로그를 남기고, 매칭 루프와 서버는 계속 돈다.</p>
       </div>
     </div>
@@ -580,17 +577,17 @@ allocated, err := e.allocateMatch(ctx, mode, players)
         <tr><td><code>internal/server/server.go</code></td><td>gRPC 핸들러: 입력 검증, 도메인 오류를 gRPC 상태와 상세로 변환, 도메인 값을 proto로 변환</td></tr>
         <tr><td><code>internal/server/interceptors.go</code></td><td>gRPC 인터셉터: 요청 ID를 넣은 호출 로그(성공한 폴링은 Debug), 핸들러 패닉 복구</td></tr>
         <tr><td><code>internal/server/transport.go</code></td><td>gRPC 서버 구성(서비스, 헬스 체크, 리플렉션), /healthz·/metrics 핸들러</td></tr>
-        <tr><td><code>internal/matchmaking/service.go</code></td><td>티켓 생성(모드 확인, om-core에 만들기, 중복 방지, om-core에서 켜기), 조회, 취소(om-core에서 끄기), 게임 모드 목록</td></tr>
+        <tr><td><code>internal/matchmaking/service.go</code></td><td>티켓 생성(모드 확인, om-core에 만들기, 중복 방지, om-core에서 켜기), 조회(하트비트), 대기 시간이 지난 티켓은 읽을 때 만료, 취소(om-core에서 끄기), 게임 모드 목록</td></tr>
         <tr><td><code>internal/matchmaking/ticket.go</code></td><td>티켓 값(Redis에서 읽은 사본), 상태 이름, 스냅숏</td></tr>
-        <tr><td><code>internal/matchmaking/store.go</code></td><td>Redis 저장소: 키 구조, Lua 스크립트 실행과 결과 해석, 대기열 읽기(<code>Queued</code>, 만료 검사·지표용), Hash를 티켓으로 바꾸기</td></tr>
-        <tr><td><code>internal/matchmaking/lua/*.lua</code></td><td>상태를 바꾸는 Lua 스크립트(<code>try_add</code>, <code>transition</code>, <code>assign</code>, <code>expire_if_idle</code>, <code>touch</code>)와 공통 함수(<code>lib</code>). <code>go:embed</code>로 바이너리에 들어간다</td></tr>
+        <tr><td><code>internal/matchmaking/store.go</code></td><td>Redis 저장소: 키 구조, Lua 스크립트 실행과 결과 해석, 대기 티켓 수명과 끝난 티켓 보관 기간(<code>EXPIRE</code>), Hash를 티켓으로 바꾸기</td></tr>
+        <tr><td><code>internal/matchmaking/lua/*.lua</code></td><td>상태를 바꾸는 Lua 스크립트(<code>try_add</code>, <code>transition</code>, <code>assign</code>, <code>touch</code>)와 공통 함수(<code>lib</code>). <code>go:embed</code>로 바이너리에 들어간다</td></tr>
         <tr><td><code>internal/matchmaking/queue.go</code></td><td>매칭 대기열 인터페이스 <code>Queue</code>(<code>Create</code>, <code>Activate</code>, <code>Deactivate</code>, <code>Matches</code>)와 그 약속</td></tr>
         <tr><td><code>internal/matchmaking/fake_queue.go</code></td><td>테스트용 <code>FakeQueue</code>: om-core 없이 <code>Queue</code>의 약속만 지킨다(켜기·끄기가 바로 반영됨, 오류 주입)</td></tr>
         <tr><td><code>internal/matchmaking/modes.go</code></td><td>게임 모드 설정(최소·최대 인원, 최대 대기, Fleet 선택), 대소문자 무시 조회</td></tr>
         <tr><td><code>internal/matchmaking/match.go</code></td><td>매칭 규칙: <code>MatchFunc</code> 타입과 <code>FIFOMatch</code>(대기 티켓 → 매치 목록, 순수 함수). MMF가 부른다</td></tr>
-        <tr><td><code>internal/matchmaking/engine.go</code></td><td>틱 한 번의 로직(대기 시간·하트비트 만료와 om-core에서 끄기, 매치 받기, 할당, 결과 반영, 할당하지 못한 티켓 다시 켜기, 백오프)과 주기 실행, 설정 검증</td></tr>
+        <tr><td><code>internal/matchmaking/engine.go</code></td><td>틱 한 번의 로직(매치 받기, 조회가 끊긴 티켓은 꺼낼 때 만료, 할당, 결과 반영, 할당하지 못한 티켓 다시 켜기, 백오프)과 주기 실행, 설정 검증</td></tr>
         <tr><td><code>internal/openmatch/queue.go</code></td><td>om-core 클라이언트로 만든 <code>Queue</code>: 티켓 만들기·켜기·끄기, 게임 모드별 매칭 요청(<code>InvokeMatchmakingFunctions</code>)</td></tr>
-        <tr><td><code>internal/openmatch/mmf.go</code></td><td>om-core가 부르는 MMF gRPC 서버: 조각(chunk)으로 온 풀을 모아 생성 시각 순으로 정렬해 <code>FIFOMatch</code>에 넘긴다. 스트림 패닉 복구</td></tr>
+        <tr><td><code>internal/openmatch/mmf.go</code></td><td>om-core가 부르는 MMF gRPC 서버: 조각(chunk)으로 온 풀을 모아 생성 시각 순으로 정렬해 <code>FIFOMatch</code>에 넘긴다. 풀 크기를 대기 인원 지표로 기록, 스트림 패닉 복구</td></tr>
         <tr><td><code>internal/openmatch/ticket.go</code></td><td>매치메이커 티켓과 om-core 티켓 사이의 변환</td></tr>
         <tr><td><code>internal/allocation/*.go</code></td><td>할당 인터페이스, Fake·Agones 구현, Agones 요청 본문과 응답 해석</td></tr>
         <tr><td><code>internal/routing/routing.go</code></td><td>라우터 인터페이스, Direct·Quilkin 구현</td></tr>
@@ -603,19 +600,19 @@ allocated, err := e.allocateMatch(ctx, mode, players)
 
 <section class="band alt" id="tests">
   <div class="wrap">
-    <h2>테스트 94개는 시계를 주입해서 기다리지 않는다</h2>
+    <h2>테스트 91개는 시계를 주입해서 기다리지 않는다</h2>
     <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. Redis는 <code>miniredis</code>(프로세스 안에서 도는 가짜 Redis)로, om-core는 <code>FakeQueue</code>로 대신해서 Docker나 om-core 없이 돈다. 테스트마다 새로 띄우고, 가짜 시계를 돌릴 때 miniredis 시간도 함께 돌려 보관 기간(<code>EXPIRE</code>)까지 확인한다.</p>
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
       <tbody>
-        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 할당 오류는 대기열로, 실패가 계속되면 만료, 할당 시간 초과, 종료 중 끊긴 할당은 백오프 없음, 만료, 보관 기간 뒤 삭제, 할당 요청 내용, Direct·Quilkin 라우팅, 할당하지 못한 티켓 다시 켜기(실패한 매치, 남은 매치, 인원 부족, 종료 중), 매치 받기 오류, 다시 켜기 실패 보고</td></tr>
+        <tr><td><code>engine_test.go</code></td><td>만석 즉시 매치, 남는 인원, 대기 시간 규칙, 최소 인원 미만, 용량 부족 시 순서 보존과 백오프, 할당 오류는 대기열로, 실패가 계속되면 매치에 더 나오지 않고 조회하면 만료, 할당 시간 초과, 종료 중 끊긴 할당은 백오프 없음, 대기 시간이 지나면 조회할 때 만료, 보관 기간 뒤 삭제, 할당 요청 내용, Direct·Quilkin 라우팅, 할당하지 못한 티켓 다시 켜기(실패한 매치, 남은 매치, 인원 부족, 종료 중), 매치 받기 오류, 다시 켜기 실패 보고</td></tr>
         <tr><td><code>match_test.go</code></td><td>매칭 규칙 테이블 테스트(대기 없음, 최소 인원 미만, 최대 대기 전후, 만석, 두 묶음, 남은 무리의 대기 기준), 입력 불변, 결과 슬라이스 용량 분리</td></tr>
-        <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓의 만료와 재등록, 만료하면 om-core에서 끄기, 폴링 중인 티켓 유지, 떠난 플레이어를 매치에서 제외, <code>idleTimeout: 0</code>으로 끄기</td></tr>
-        <tr><td><code>store_test.go</code></td><td>Lua 스크립트마다 동작(중복 거절, 상태 전이, 끝난 시각, 하트비트, 할당, 조회 끊김 만료), 보관 기간 뒤 삭제하되 같은 플레이어의 새 티켓은 유지, 대기열의 생성 순서와 같은 시각 순서, 상태를 따라 대기열에 넣고 빼기, "Queued ⇔ 대기열" 불변식, 취소·할당 시작 경합 200회, 취소·되돌리기 경합 200회</td></tr>
-        <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회, om-core 티켓 ID를 그대로 쓰고 켜기, 거절된 생성은 꺼진 채로, om-core 생성 실패, 켜기 실패는 Failed, 취소하면 끄기, 끄기에 실패해도 취소는 성공</td></tr>
+        <tr><td><code>heartbeat_test.go</code></td><td>폴링이 끊긴 티켓은 매치에서 꺼낼 때 만료(할당하지 않고 다시 켜지 않음)와 재등록, 폴링 중인 티켓은 매칭됨, 떠난 플레이어가 든 매치는 깨지고 다음 매칭에서 나머지끼리 묶임, <code>idleTimeout: 0</code>으로 끄기</td></tr>
+        <tr><td><code>store_test.go</code></td><td>Lua 스크립트마다 동작(중복 거절, 상태 전이, 끝난 시각, 하트비트, 할당), 보관 기간 뒤 삭제하되 같은 플레이어의 새 티켓은 유지, 아무도 조회하지 않은 대기 티켓은 queueTimeout + 보관 기간 뒤 삭제, 취소·할당 시작 경합 200회</td></tr>
+        <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회, om-core 티켓 ID를 그대로 쓰고 켜기, 거절된 생성은 꺼진 채로, 대기 시간이 지난 옛 티켓은 다시 참가할 때 만료, om-core 생성 실패, 켜기 실패는 Failed, 취소하면 끄기, 끄기에 실패해도 취소는 성공</td></tr>
         <tr><td><code>fake_queue_test.go</code></td><td><code>FakeQueue</code>가 약속을 지키는지: 켜진 티켓만 매칭하고 끄기, 생성 순서, 끄기, 게임 모드별 매칭, 만료, 모르는 ID 무시, 오류 주입</td></tr>
-        <tr><td><code>mmf_test.go</code></td><td>생성 시각 순 정렬과 같은 시각은 티켓 ID 순, 다른 모드 티켓 제외, 매치에 못 든 티켓은 빼기, 조각 모으기, 대소문자 무시, 없는 모드 거절, 매칭 규칙 패닉 복구, 티켓 변환 왕복</td></tr>
-        <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 94개에 들지 않고 CI에서도 돌지 않는다</td></tr>
+        <tr><td><code>mmf_test.go</code></td><td>생성 시각 순 정렬과 같은 시각은 티켓 ID 순, 다른 모드 티켓 제외, 매치에 못 든 티켓은 빼기, 조각 모으기, 대소문자 무시, 없는 모드 거절, 풀 크기를 대기 인원 지표로, 매칭 규칙 패닉 복구, 티켓 변환 왕복</td></tr>
+        <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 91개에 들지 않고 CI에서도 돌지 않는다</td></tr>
         <tr><td><code>flow_integration_test.go</code></td><td>실제 om-core 위에서 서비스와 엔진을 함께 돌려 생성 → 매칭 → 할당, 취소한 티켓 제외(반영이 늦어 매치에 나와도 전이에서 걸러지고 같은 매치의 다른 티켓은 다시 켜짐), 할당 실패 뒤 다시 매칭, 만료. 역시 <code>integration</code> 태그</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>)과 miniredis·<code>FakeQueue</code> 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 저장소 오류는 INTERNAL, 헬스 체크와 지표</td></tr>
@@ -634,12 +631,12 @@ allocated, err := e.allocateMatch(ctx, mode, players)
       <ul>
         <li><b>매칭 루프는 한 곳에서만.</b> 티켓 상태는 Redis에 있어 다시 띄워도 남는다. 하지만 Pod를 여럿 띄우면 매칭 루프도 여럿 돌아 om-core에 매치를 따로 요청하므로 replicas는 1이다. M3에서 리더 선출로 매칭 루프를 한 곳에서만 돌리고, 요청 쪽만 늘린다.</li>
         <li><b>인증 없음.</b> 요청의 <code>player_id</code>를 그대로 믿는다. 게이트웨이의 플레이어 토큰 검증(M2)이 붙으면 토큰의 ID만 쓴다. om-core가 만든 티켓 ID는 짐작할 수 있는 값이라, 그때 티켓 주인만 조회·취소하게 막는다.</li>
-        <li><b>om-core는 memory 모드.</b> 지금은 om-core를 소스에서 빌드해 memory 모드로 띄운다. om-core가 다시 뜨면 켜진 티켓이 사라지고, Redis에서 Queued인 그 티켓들은 매치에 나오지 않다가 대기 120초가 지나면 Expired로 끝난다. Kubernetes 배포 매니페스트에도 아직 om-core가 없다.</li>
+        <li><b>om-core는 memory 모드.</b> 지금은 om-core를 소스에서 빌드해 memory 모드로 띄운다. om-core가 다시 뜨면 켜진 티켓이 사라지고, Redis에서 Queued인 그 티켓들은 매치에 나오지 않다가 대기 120초가 지나 조회할 때 Expired로 끝난다. Kubernetes 배포 매니페스트에도 아직 om-core가 없다.</li>
       </ul>
       <ul>
         <li><b>폴링 방식.</b> 클라이언트가 결과를 주기적으로 묻는다. gRPC 서버 스트리밍이나 SSE로 바꾸면 지연과 요청 수가 준다.</li>
         <li><b>단순 규칙.</b> 먼저 온 순서만 본다. 실력, 지역, 파티 단위 매칭은 없다. 지역은 M9(멀티 리전)에서 다룬다.</li>
-        <li><b>Redis Cluster 미지원.</b> Lua 스크립트가 티켓 Hash에서 읽은 값으로 대기열·플레이어 키 이름을 만든다. 키가 여러 서버에 나뉘는 Cluster에서는 이 키들이 다른 서버에 놓일 수 있어 동작하지 않는다. Redis 한 대나 Sentinel(복제)을 쓴다.</li>
+        <li><b>Redis Cluster 미지원.</b> Lua 스크립트가 티켓 Hash에서 읽은 값으로 플레이어 키 이름을 만든다. 키가 여러 서버에 나뉘는 Cluster에서는 이 키들이 다른 서버에 놓일 수 있어 동작하지 않는다. Redis 한 대나 Sentinel(복제)을 쓴다.</li>
       </ul>
     </div>
   </div>

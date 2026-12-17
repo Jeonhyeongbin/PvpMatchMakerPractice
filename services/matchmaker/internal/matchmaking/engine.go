@@ -175,7 +175,7 @@ func (e *Engine) allocateMatches(ctx context.Context, mode *GameMode, matches []
 		if ctx.Err() != nil {
 			return nil
 		}
-		// Queued → Allocating 전이가 티켓을 Redis 대기열에서 꺼낸다. 매치를 만든 뒤 취소·만료된 티켓은
+		// Queued → Allocating 전이로 티켓을 꺼낸다. 매치를 만든 뒤 취소·만료된 티켓은
 		// 전이가 실패하므로 매치에서 빠진다. om-core는 켜고 끄는 일이 늦게 반영될 수도 있다.
 		now := e.clock.Now()
 		players := make([]*Ticket, 0, len(chosen))
@@ -356,7 +356,7 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 	return false, e.returnToQueue(ctx, players)
 }
 
-// returnToQueue는 할당 중인 티켓을 Queued로 되돌린다. 전이가 티켓을 Redis 대기열에 다시 넣는다.
+// returnToQueue는 할당 중인 티켓을 Queued로 되돌린다.
 // om-core에서 다시 켜는 일은 processMode가 끝에서 한다.
 // 한 명이 실패해도 나머지는 계속 되돌린다. 실패한 티켓은 Allocating에 남으므로 오류로 알린다.
 func (e *Engine) returnToQueue(ctx context.Context, players []*Ticket) error {

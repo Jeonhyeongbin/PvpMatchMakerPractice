@@ -3,8 +3,6 @@ package matchmaking
 import (
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -45,50 +43,6 @@ func assertStoredStatus(t *testing.T, s *Store, want Status, ids ...string) {
 	for _, id := range ids {
 		if got := getTicket(t, s, id).Status(); got != want {
 			t.Errorf("ticket %s: status = %s, want %s", id, got, want)
-		}
-	}
-}
-
-// queueIDs는 게임 모드 대기열의 티켓 ID를 앞에서부터 돌려준다.
-func queueIDs(t *testing.T, s *Store) []string {
-	t.Helper()
-	queued, err := s.Queued(t.Context(), testMode)
-	if err != nil {
-		t.Fatalf("Queued: %v", err)
-	}
-	return matchIDs([][]*Ticket{queued})[0]
-}
-
-// assertQueueMatchesStatus는 Redis 안의 모든 티켓에 대해 "Queued ⇔ 대기열에 있음"이 성립하는지 확인한다.
-// 대기열에 티켓 Hash가 없는 멤버가 남아 있지 않은지도 본다.
-func assertQueueMatchesStatus(t *testing.T, mr *miniredis.Miniredis) {
-	t.Helper()
-	queueKey := keyQueue + testMode
-	inQueue := map[string]bool{}
-	if mr.Exists(queueKey) {
-		members, err := mr.ZMembers(queueKey)
-		if err != nil {
-			t.Fatalf("ZMembers: %v", err)
-		}
-		for _, m := range members {
-			inQueue[memberTicketID(m)] = true
-		}
-	}
-	tickets := map[string]bool{}
-	for _, key := range mr.Keys() {
-		id, ok := strings.CutPrefix(key, keyTicket)
-		if !ok {
-			continue
-		}
-		tickets[id] = true
-		queued := mr.HGet(key, "status") == "Queued"
-		if queued != inQueue[id] {
-			t.Errorf("ticket %s: status = %s, in queue = %v", id, mr.HGet(key, "status"), inQueue[id])
-		}
-	}
-	for id := range inQueue {
-		if !tickets[id] {
-			t.Errorf("queue holds %s but the ticket does not exist", id)
 		}
 	}
 }
@@ -315,128 +269,11 @@ func TestStoreFinishedPlayerKeyExpiresWithTicket(t *testing.T) {
 	}
 }
 
-func TestStoreQueueKeepsCreationOrder(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	tickets := waitingSince(start, 3) // t1, t2, t3 순으로 1초씩 늦게 만든 티켓
-	s, mr := newTestStore(t)
-
-	// 넣는 순서와 상관없이 오래된 것이 앞에 선다.
-	for _, i := range []int{2, 0, 1} {
-		s.TryAdd(ctx, tickets[i])
-	}
-	if got, want := queueIDs(t, s), []string{"t1", "t2", "t3"}; !slices.Equal(got, want) {
-		t.Fatalf("after TryAdd = %v, want %v", got, want)
-	}
-
-	// 할당을 시작하면 빠지고, 실패해 Queued로 되돌아오면 원래 자리(t3 앞)로 들어간다.
-	s.Transition(ctx, "t1", StatusQueued, StatusAllocating, start)
-	s.Transition(ctx, "t2", StatusQueued, StatusAllocating, start)
-	if got, want := queueIDs(t, s), []string{"t3"}; !slices.Equal(got, want) {
-		t.Fatalf("after begin allocation = %v, want %v", got, want)
-	}
-	s.Transition(ctx, "t2", StatusAllocating, StatusQueued, start)
-	s.Transition(ctx, "t1", StatusAllocating, StatusQueued, start)
-	if got, want := queueIDs(t, s), []string{"t1", "t2", "t3"}; !slices.Equal(got, want) {
-		t.Errorf("after return to queue = %v, want %v", got, want)
-	}
-	assertQueueMatchesStatus(t, mr)
-}
-
-func TestStoreQueueKeepsCreationOrderForSameTimestamp(t *testing.T) {
-	ctx := t.Context()
-	same := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, _ := newTestStore(t)
-	// ID 문자열 순(a < b < c)과 만든 순서가 다르게 해서, 순번으로 정렬되는지 본다.
-	for _, id := range []string{"c", "a", "b"} {
-		s.TryAdd(ctx, NewTicket(id, "p"+id, testMode, same))
-	}
-
-	// c, a가 할당에 실패해 a, c 순으로 되돌아와도 b보다 앞에, 만든 순서대로 선다.
-	s.Transition(ctx, "c", StatusQueued, StatusAllocating, same)
-	s.Transition(ctx, "a", StatusQueued, StatusAllocating, same)
-	s.Transition(ctx, "a", StatusAllocating, StatusQueued, same)
-	s.Transition(ctx, "c", StatusAllocating, StatusQueued, same)
-	if got, want := queueIDs(t, s), []string{"c", "a", "b"}; !slices.Equal(got, want) {
-		t.Errorf("queue = %v, want %v", got, want)
-	}
-}
-
-// 상태가 Queued에서 나가면 대기열에서 빠지고, Queued로 들어오면 대기열에 들어간다.
-// 조건이 맞지 않아 상태가 바뀌지 않으면 대기열도 그대로다.
-func TestStoreQueueFollowsStatus(t *testing.T) {
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	later := start.Add(time.Minute)
-	a := Assignment{MatchID: "m1", Host: "10.0.0.1", Port: 7777}
-
-	tests := []struct {
-		name string
-		act  func(t *testing.T, s *Store) // t1에 할 일
-		want []string
-	}{
-		{name: "취소하면 빠진다", want: []string{"t2"}, act: func(t *testing.T, s *Store) {
-			s.Transition(t.Context(), "t1", StatusQueued, StatusCancelled, later)
-		}},
-		{name: "만료하면 빠진다", want: []string{"t2"}, act: func(t *testing.T, s *Store) {
-			s.Transition(t.Context(), "t1", StatusQueued, StatusExpired, later)
-		}},
-		{name: "할당을 시작하면 빠진다", want: []string{"t2"}, act: func(t *testing.T, s *Store) {
-			s.Transition(t.Context(), "t1", StatusQueued, StatusAllocating, later)
-		}},
-		{name: "할당에 실패해 되돌리면 원래 자리로 들어간다", want: []string{"t1", "t2"}, act: func(t *testing.T, s *Store) {
-			s.Transition(t.Context(), "t1", StatusQueued, StatusAllocating, later)
-			s.Transition(t.Context(), "t1", StatusAllocating, StatusQueued, later)
-		}},
-		{name: "할당에 성공하면 다시 들어가지 않는다", want: []string{"t2"}, act: func(t *testing.T, s *Store) {
-			s.Transition(t.Context(), "t1", StatusQueued, StatusAllocating, later)
-			s.Assign(t.Context(), "t1", a, later)
-		}},
-		{name: "조건이 맞지 않는 전이는 대기열을 바꾸지 않는다", want: []string{"t1", "t2"}, act: func(t *testing.T, s *Store) {
-			if ok, _, _ := s.Transition(t.Context(), "t1", StatusAllocating, StatusQueued, later); ok {
-				t.Fatal("transition from wrong status succeeded")
-			}
-		}},
-		{name: "거절된 중복 티켓은 대기열에 들어가지 않는다", want: []string{"t1", "t2"}, act: func(t *testing.T, s *Store) {
-			if _, ok, _ := s.TryAdd(t.Context(), NewTicket("dup", "pt1", testMode, later)); ok {
-				t.Fatal("duplicate ticket accepted")
-			}
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s, mr := newTestStore(t)
-			for _, tk := range waitingSince(start, 2) {
-				s.TryAdd(t.Context(), tk)
-			}
-			tt.act(t, s)
-			if got := queueIDs(t, s); !slices.Equal(got, tt.want) {
-				t.Errorf("queue = %v, want %v", got, tt.want)
-			}
-			assertQueueMatchesStatus(t, mr)
-		})
-	}
-}
-
-func TestStoreQueuedIsPerMode(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, _ := newTestStore(t)
-	s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
-	s.TryAdd(ctx, NewTicket("t2", "lee", "other", start))
-
-	if got := queueIDs(t, s); !slices.Equal(got, []string{"t1"}) {
-		t.Errorf("%s queue = %v, want [t1]", testMode, got)
-	}
-	if got, _ := s.Queued(ctx, "no-such-mode"); len(got) != 0 {
-		t.Errorf("unknown mode queue = %v, want empty", got)
-	}
-}
-
 // 플레이어 취소(Queued → Cancelled)와 엔진의 할당 시작(Queued → Allocating)이 동시에 일어나도 하나만 성공한다.
 func TestStoreCancelAndAllocateRaceHasOneWinner(t *testing.T) {
 	ctx := t.Context()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, mr := newTestStore(t)
+	s, _ := newTestStore(t)
 	for i := range 200 {
 		id := fmt.Sprintf("t%d", i)
 		s.TryAdd(ctx, NewTicket(id, "p"+id, testMode, start))
@@ -457,26 +294,6 @@ func TestStoreCancelAndAllocateRaceHasOneWinner(t *testing.T) {
 			t.Fatalf("%s: %d transitions succeeded, want 1", id, n)
 		}
 	}
-	assertQueueMatchesStatus(t, mr)
-}
-
-// 할당 실패로 되돌리기(Allocating → Queued)와 취소(Queued → Cancelled)가 동시에 일어나도
-// 상태와 대기열이 어긋나지 않는다. 대기열을 따로 고치던 구조에서는 취소된 티켓이 대기열에 남을 수 있었다.
-func TestStoreQueueStaysInStepWhenCancelRacesRequeue(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, mr := newTestStore(t)
-	for i := range 200 {
-		id := fmt.Sprintf("t%d", i)
-		s.TryAdd(ctx, NewTicket(id, "p"+id, testMode, start))
-		s.Transition(ctx, id, StatusQueued, StatusAllocating, start)
-
-		var wg sync.WaitGroup
-		wg.Go(func() { s.Transition(ctx, id, StatusAllocating, StatusQueued, start) })
-		wg.Go(func() { s.Transition(ctx, id, StatusQueued, StatusCancelled, start) })
-		wg.Wait()
-	}
-	assertQueueMatchesStatus(t, mr)
 }
 
 // 아무도 조회하지 않아 대기 상태로 남은 티켓은 queueTimeout + 보관 기간이 지나면 Redis가 지운다.

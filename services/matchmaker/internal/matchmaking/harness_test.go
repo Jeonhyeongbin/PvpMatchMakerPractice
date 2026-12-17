@@ -168,12 +168,6 @@ func (h *harness) enqueue(playerID string) *Ticket {
 	return t
 }
 
-// queueLen은 테스트 게임 모드 대기열의 길이다.
-func (h *harness) queueLen() int {
-	h.t.Helper()
-	return len(queueIDs(h.t, h.store))
-}
-
 // advance는 엔진의 가짜 시계와 Redis(miniredis)의 시간을 함께 돌린다.
 // 엔진은 가짜 시계를 보고, 끝난 티켓의 보관 기간(EXPIRE)은 Redis 시간으로 흐르기 때문이다.
 func (h *harness) advance(d time.Duration) {

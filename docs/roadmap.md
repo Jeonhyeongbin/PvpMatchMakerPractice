@@ -5,7 +5,7 @@
 ```
                       ┌──────────────── 리전 A (서울) ────────────────┐
 [UE 클라이언트] ─HTTP/JSON─▶ [API 게이트웨이 (Go)] ─gRPC─▶ [매치메이커 (Go) ×2, 리더 1]
-      │                       │  OpenAPI 문서                 │   │  Redis (티켓·큐)
+      │                       │  OpenAPI 문서                 │   │  Redis (티켓 상태), om-core (대기열·매칭)
       │                       │                               │   └─ gRPC ─▶ 리전 B 할당
       │                       └─gRPC─▶ [세션 서비스 (Go)] ── PostgreSQL
       │                                [관리자 API (Go)] ◀── [관리자 웹]
@@ -59,7 +59,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | Agones 호출에 지수 백오프·지터 재시도와 회로 차단기 (호출별 타임아웃 `allocationTimeout`은 완료) | 재시도와 장애 격리. Agones API 장애가 매치메이커 전체를 멈추지 않음 |
 | 장애 테스트 | 리더 강제 종료, Redis 재시작, Agones 오류 주입 상황의 동작을 테스트와 문서로 남김 |
 
-티켓과 대기열은 직접 Redis로 옮겼다(`Store`, `deploy/k8s/redis.yaml`). Open Match 2(om-core)를 쓰게 되면 대기열과 매칭 호출만 om-core로 바뀌고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남는다. 리더 선출·멱등 키·재시도도 그대로 남는다.
+티켓 상태는 Redis로 옮겼다(`Store`, `deploy/k8s/redis.yaml`). 그 뒤 대기열과 매칭 호출은 Open Match 2(om-core)로 넘겼고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남았다. 리더 선출·멱등 키·재시도도 그대로 남는다.
 
 ### Open Match 2 도입 (단계적, 검토 중)
 
@@ -83,8 +83,8 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | 0. 경계 분리 ✅ | 대기열을 `Pool` 인터페이스(`MemoryPool`)로, 게임 모드 설정을 `GameModes`로 분리. `Pool`은 이후 Redis 이전에서 없애고 대기열은 `Store`가 상태의 색인으로 함께 관리 | Engine·Service가 정해진 경계로만 대기열을 씀. 기존 테스트 통과 |
 | 1. 매칭 규칙 분리 ✅ | 매치 판단(최대 인원, 최소 인원과 최대 대기)을 "대기 티켓 목록 → 매치 목록" 모양의 순수 함수 `FIFOMatch`(`MatchFunc` 타입)로 분리. 엔진은 대기 티켓을 읽기만 하고, 꺼내기와 되돌리기는 상태 전이로 처리 | 규칙 함수를 테이블 테스트로 단독 검증 |
 | 2. om-core 로컬 실행과 동작 확인 ✅ | om-core를 소스에서 빌드해 memory 모드로 띄우고, 디렉터와 MMF를 함께 둔 일회용 실험 프로그램으로 생성·활성화·매칭 요청·자동 비활성화·재활성화·모드별 Pool 필터·비활성화를 차례로 확인. 저장소 코드는 바꾸지 않음 | 확인한 동작을 위 목록에 기록 |
-| 3. MMF 분리와 매치메이커 연결 | `FIFOMatch`를 감싼 gRPC MMF 서버를 두고, 엔진이 디렉터로서 `InvokeMatchmakingFunctions` 호출. `CreateTicket` 때 om-core에 티켓을 먼저 만들고 그 ID를 매치메이커 티켓 ID로 그대로 써서 Redis `Store`에 저장한 뒤 활성화, 할당 실패 시 재활성화, 취소·만료 시 비활성화. 설정으로 `redis` \| `openmatch` 선택. 티켓 상태와 접속 정보는 Redis `Store`에 그대로 | 설정만 바꿔 같은 시나리오(생성, 매칭, 취소, 만료)가 두 방식에서 통과. om-core가 필요한 통합 테스트는 `integration` 태그로 분리 |
-| 4. 정리와 비교 문서 | Redis 대기열 경로를 개발용으로만 유지할지 정함, 리더 선출(M3)과 결합, 직접 구현과 OM2의 장단점을 ADR로 남김 | 리더 Pod를 지워도 디렉터가 이어받음. ADR 작성 |
+| 3. MMF 분리와 매치메이커 연결 | `FIFOMatch`를 감싼 gRPC MMF 서버를 두고, 엔진이 디렉터로서 `InvokeMatchmakingFunctions` 호출. `CreateTicket` 때 om-core에 티켓을 먼저 만들고 그 ID를 매치메이커 티켓 ID로 그대로 써서 Redis `Store`에 저장한 뒤 활성화, 할당 실패 시 재활성화, 취소 시 비활성화. Redis 대기열은 없앰: 조회가 끊긴 티켓은 매치에서 꺼낼 때, 대기 시간이 지난 티켓은 읽을 때 만료하고, 대기 인원 지표는 MMF가 기록. 배포 매니페스트에 om-core 추가. 티켓 상태와 접속 정보는 Redis `Store`에 그대로 | 실제 om-core 위에서 생성, 매칭, 취소, 할당 실패 뒤 다시 매칭, 만료 시나리오 통과(`integration` 태그로 분리). 단위 테스트는 om-core 없이 `FakeQueue`로 |
+| 4. 정리와 비교 문서 | 리더 선출(M3)과 결합, 직접 구현과 OM2의 장단점을 ADR로 남김 | 리더 Pod를 지워도 디렉터가 이어받음. ADR 작성 |
 
 ### M4. 세션 서비스와 DB
 

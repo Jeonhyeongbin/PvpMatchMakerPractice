@@ -1,4 +1,4 @@
-# 매치메이커가 티켓과 대기열을 두는 Redis (minikube 개발용 한 대)
+# 매치메이커가 티켓 상태를 두는 Redis (minikube 개발용 한 대)
 #
 #   kubectl apply -f deploy/k8s/redis.yaml
 #

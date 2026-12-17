@@ -28,7 +28,7 @@ type Config struct {
 	Routing     RoutingConfig     `json:"routing"`
 }
 
-// RedisConfig는 티켓과 대기열을 두는 Redis 연결 설정이다.
+// RedisConfig는 티켓 상태를 두는 Redis 연결 설정이다.
 // 비밀번호는 파일에 적지 않고 환경 변수 REDIS_PASSWORD로 받는다.
 type RedisConfig struct {
 	Addr string `json:"addr"`

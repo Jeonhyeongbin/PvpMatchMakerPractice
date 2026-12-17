@@ -9,7 +9,7 @@ M0에서 C#으로 검증한 설계(`v0-csharp` 태그)를 Go로 옮겼다.
 
 ## 실행
 
-티켓과 대기열은 Redis에 둔다. 먼저 Redis를 띄운다. 시작할 때 Redis에 연결되지 않으면 매치메이커는 바로 종료한다.
+티켓 상태(상태, 접속 정보, 마지막 조회 시각)는 Redis에 둔다. 먼저 Redis를 띄운다. 시작할 때 Redis에 연결되지 않으면 매치메이커는 바로 종료한다.
 
 ```powershell
 docker run --rm -p 6379:6379 redis:7
@@ -43,7 +43,7 @@ go test ./...
 
 - 매칭 엔진, 티켓 서비스, Redis 저장소와 Lua 스크립트, Agones 응답 해석, 설정 검증, gRPC API(메모리 연결 `bufconn`)를 확인한다.
 - Redis는 [miniredis](https://github.com/alicebob/miniredis)(프로세스 안에서 도는 가짜 Redis)로 대신하므로 테스트에는 Redis나 Docker가 필요 없다.
-- 동시성 테스트(같은 플레이어 동시 요청, 취소와 할당 시작 경합, 취소와 대기열 되돌리기 경합)도 들어 있다. 경합 탐지기(`go test -race`)는 cgo가 필요해서 Linux CI([ci.yml](../../.github/workflows/ci.yml))에서 돌린다.
+- 동시성 테스트(같은 플레이어 동시 요청, 취소와 할당 시작 경합)도 들어 있다. 경합 탐지기(`go test -race`)는 cgo가 필요해서 Linux CI([ci.yml](../../.github/workflows/ci.yml))에서 돌린다.
 
 ### Open Match 2(om-core) 통합 테스트
 
@@ -77,13 +77,13 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 
 | 항목 | 설명 |
 |---|---|
-| `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s). om-core 티켓의 수명으로도 쓰므로 om-core의 티켓 TTL(`OM_CACHE_TICKET_TTL_MS`, 기본 10분)보다 짧아야 한다. 길면 om-core가 티켓 생성을 거절한다 |
-| `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 보고 `EXPIRED` (기본 30s, `0s`면 끔). 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
+| `matchmaking.queueTimeout` | 이 시간 안에 매칭되지 않은 티켓은 `EXPIRED` (기본 120s). om-core가 이때 티켓을 지우고, Redis의 상태는 `GetTicket`으로 조회할 때(또는 같은 플레이어가 다시 참가할 때) 바뀐다. 아무도 조회하지 않는 티켓은 `queueTimeout + ticketRetention`이 지나면 Redis `EXPIRE`로 지워진다. om-core 티켓의 수명으로도 쓰므로 om-core의 티켓 TTL(`OM_CACHE_TICKET_TTL_MS`, 기본 10분)보다 짧아야 한다. 길면 om-core가 티켓 생성을 거절한다 |
+| `matchmaking.idleTimeout` | 클라이언트가 이 시간 동안 `GetTicket`을 부르지 않으면 떠난 것으로 본다 (기본 30s, `0s`면 끔). 그 티켓이 매치에 나오면 매칭 루프가 꺼낼 때 서버를 할당하지 않고 `EXPIRED`로 만든다. 같은 매치의 남은 인원이 `minPlayers`보다 적으면 그 매치는 깨지고 남은 플레이어는 다음 매칭을 기다린다. 클라이언트는 이보다 짧은 간격으로 폴링해야 한다 |
 | `matchmaking.ticketRetention` | 끝난 티켓을 지우기 전까지 보관하는 시간. 이 시간 안에는 `GetTicket`으로 결과를 볼 수 있다 (기본 300s, 1초 이상). Redis `EXPIRE`로 지운다 |
 | `matchmaking.allocationTimeout` | Agones 할당 호출 한 번을 기다리는 최대 시간 (기본 10s). 넘으면 실패로 보고 플레이어를 대기열로 돌려보낸다. Kubernetes API가 멈춰도 매칭 루프가 함께 멈추지 않게 한다 |
-| `matchmaking.noCapacityBackoff` | 할당에 성공하지 못했을 때 그 모드의 할당을 쉬는 시간 (기본 2s). 빈 서버 없음, 오류, 시간 초과 모두 같다. 실패가 계속되면 `queueTimeout`이 지난 티켓부터 `EXPIRED` |
+| `matchmaking.noCapacityBackoff` | 할당에 성공하지 못했을 때 그 모드의 할당을 쉬는 시간 (기본 2s). 빈 서버 없음, 오류, 시간 초과 모두 같다. 실패가 계속되면 `queueTimeout`이 지난 티켓은 매치에 더 나오지 않고 `EXPIRED`가 된다 |
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
-| `redis.addr`, `redis.db` | 티켓과 대기열을 두는 Redis (기본 `127.0.0.1:6379`, DB 0). 비밀번호는 파일에 적지 않고 환경 변수 `REDIS_PASSWORD`로 넘긴다. Redis Cluster는 지원하지 않는다 |
+| `redis.addr`, `redis.db` | 티켓 상태를 두는 Redis (기본 `127.0.0.1:6379`, DB 0). 비밀번호는 파일에 적지 않고 환경 변수 `REDIS_PASSWORD`로 넘긴다. Redis Cluster는 지원하지 않는다 |
 | `openMatch.addr` | Open Match 2(om-core) gRPC 주소 (기본 `127.0.0.1:50581`). 티켓을 만들고 켜고 끌 때, 매칭 루프가 매치를 요청할 때 부른다. om-core는 매치를 만들 때 아래 MMF 서버를 부른다 |
 | `openMatch.mmfHost`, `openMatch.mmfPort` | om-core가 MMF 서버에 접속할 주소 (기본 `http://127.0.0.1`, `50502`). om-core가 URL로 읽어서 `mmfHost`에는 스킴을 붙인다. 매치메이커는 `mmfPort`로 MMF 서버를 연다 |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
@@ -130,7 +130,7 @@ UE 클라이언트(M1 `LyraMatchmaking` 플러그인)가 따를 순서다. 클�
 QUEUED ──매치 성사──▶ ALLOCATING ──서버 할당 성공──▶ MATCHED
   │                     └─ 빈 서버 없음, 할당 오류, 시간 초과 ──▶ QUEUED (원래 자리로)
   ├─ 취소 ──▶ CANCELLED
-  └─ queueTimeout 초과(할당 실패가 계속될 때 포함), 또는 idleTimeout 동안 조회 없음 ──▶ EXPIRED
+  └─ queueTimeout 초과(조회할 때 바뀜), 또는 idleTimeout 동안 조회 없이 매치에 나옴 ──▶ EXPIRED
 ```
 
 `MATCHED`, `CANCELLED`, `EXPIRED`는 끝난 상태다. `FAILED`는 `CreateTicket`이 om-core 티켓을 켜지 못했을 때만 생긴다. 이때 `CreateTicket`은 오류를 돌려주므로 클라이언트는 이 티켓을 보지 못하고, 다시 참가할 수 있다. 끝난 티켓은 `ticketRetention`(300s) 동안 조회할 수 있고, 그 뒤에는 `NOT_FOUND`가 된다.
@@ -147,7 +147,7 @@ QUEUED ──매치 성사──▶ ALLOCATING ──서버 할당 성공──�
 ### 2. 폴링
 
 - 티켓 ID로 `GetTicket`을 2~5초마다 부른다.
-- **이 조회가 하트비트다.** `idleTimeout`(30s) 동안 조회가 없으면 서버는 클라이언트가 떠났다고 보고 대기 티켓을 `EXPIRED`로 만든다. 조회가 한두 번 실패해도 30초를 넘기지 않을 만큼 짧은 간격을 쓴다.
+- **이 조회가 하트비트다.** `idleTimeout`(30s) 동안 조회가 없으면 서버는 클라이언트가 떠났다고 보고, 그 티켓이 매치에 나왔을 때 `EXPIRED`로 만든다. 조회가 한두 번 실패해도 30초를 넘기지 않을 만큼 짧은 간격을 쓴다.
 - 조회가 일시적으로 실패하면 다음 주기에 다시 부른다.
 
 | 받은 상태 | 클라이언트가 할 일 |

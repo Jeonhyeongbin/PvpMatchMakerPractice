@@ -71,9 +71,7 @@ func TestCancelRemovesTicketFromQueueAndFreesPlayer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.assertStatus(StatusCancelled, tk)
-	if n := h.queueLen(); n != 0 {
-		t.Errorf("queue length = %d, want 0", n)
-	}
+	h.assertActive(false, tk)
 	if _, err := h.svc.Create(ctx, "a", testMode); err != nil {
 		t.Errorf("re-queue after cancel: %v", err)
 	}
@@ -92,9 +90,7 @@ func TestCancelIsIdempotent(t *testing.T) {
 		t.Errorf("second cancel = %v, want success", err)
 	}
 	h.assertStatus(StatusCancelled, a)
-	if n := h.queueLen(); n != 0 {
-		t.Errorf("queue length = %d, want 0", n)
-	}
+	h.assertActive(false, a)
 }
 
 func TestMatchedTicketCannotBeCancelled(t *testing.T) {
@@ -152,9 +148,6 @@ func TestConcurrentCreateForSamePlayerCreatesOneTicket(t *testing.T) {
 
 	if n := created.Load(); n != 1 {
 		t.Errorf("created %d tickets, want 1", n)
-	}
-	if n := h.queueLen(); n != 1 {
-		t.Errorf("queue length = %d, want 1", n)
 	}
 }
 
@@ -223,9 +216,6 @@ func TestCreateFailsWhenQueueCreateFails(t *testing.T) {
 		t.Fatalf("err = %v, want %v", err, boom)
 	}
 	// Store에는 아무것도 저장되지 않았으므로 같은 플레이어가 바로 다시 참가할 수 있다.
-	if n := h.queueLen(); n != 0 {
-		t.Errorf("queue length = %d, want 0", n)
-	}
 	h.queue.CreateErr = nil
 	h.enqueue("a")
 }
@@ -239,12 +229,9 @@ func TestActivateFailureFailsTicketAndFreesPlayer(t *testing.T) {
 	if _, err := h.svc.Create(ctx, "a", testMode); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
 	}
-	// 켜지 못한 티켓(fq-1)은 매칭될 수 없으므로 Failed로 끝나고 Redis 대기열에서도 빠진다.
+	// 켜지 못한 티켓(fq-1)은 매칭될 수 없으므로 Failed로 끝난다.
 	if got := getTicket(t, h.store, "fq-1").Status(); got != StatusFailed {
 		t.Errorf("status = %s, want Failed", got)
-	}
-	if n := h.queueLen(); n != 0 {
-		t.Errorf("queue length = %d, want 0", n)
 	}
 	// 끝난 티켓이라 같은 플레이어가 다시 참가할 수 있다.
 	h.queue.ActivateErr = nil

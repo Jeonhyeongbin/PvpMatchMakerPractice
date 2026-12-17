@@ -4,7 +4,7 @@ Kubernetes(minikube / GKE)에 올리는 매니페스트와 인프라 코드.
 
 | 경로 | 내용 | 상태 |
 |---|---|---|
-| `k8s/redis.yaml` | 매치메이커의 티켓·대기열 저장소. Redis 한 대 Deployment(디스크 저장 없음), Service(ClusterIP) | 작성됨 |
+| `k8s/redis.yaml` | 매치메이커의 티켓 상태 저장소(대기열은 om-core). Redis 한 대 Deployment(디스크 저장 없음), Service(ClusterIP) | 작성됨 |
 | `k8s/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP), RBAC(할당 권한만), ConfigMap. `redis.yaml`을 먼저 적용한다 | 작성됨 |
 | `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet (모드별 `agones.dev/fleet` 라벨) | D단계 |
 | `k8s/lyra-fleetautoscaler.yaml` | Buffer 정책 FleetAutoscaler | D단계 |
