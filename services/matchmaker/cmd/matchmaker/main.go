@@ -90,14 +90,14 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	modes := matchmaking.NewGameModes(opts.GameModes)
 	queue := openmatch.NewQueue(omConn, cfg.OpenMatch.MMFHost, cfg.OpenMatch.MMFPort)
 	svc := matchmaking.NewService(store, queue, modes, opts.QueueTimeout, matchmaking.SystemClock, m, log)
-	engine := matchmaking.NewEngine(modes, store, allocator, router, opts, matchmaking.SystemClock, m, log)
+	engine := matchmaking.NewEngine(modes, store, queue, allocator, router, opts, matchmaking.SystemClock, m, log)
 
 	grpcServer, health := server.NewGRPCServer(svc, log)
 	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
 		return fmt.Errorf("listen grpc: %w", err)
 	}
-	// om-core가 매칭할 때 부르는 MMF 서버. 아직 엔진이 om-core에 매칭을 요청하지 않아서 호출은 오지 않는다.
+	// om-core가 매칭할 때 부르는 MMF 서버. 매칭 루프가 om-core에 매치를 요청하면(Queue.Matches) om-core가 이 서버를 부른다.
 	mmfServer := openmatch.NewMMFServer(openmatch.NewMMF(modes, matchmaking.FIFOMatch, matchmaking.SystemClock, log))
 	mmfAddr := fmt.Sprintf(":%d", cfg.OpenMatch.MMFPort)
 	mmfLis, err := net.Listen("tcp", mmfAddr)

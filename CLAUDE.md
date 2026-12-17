@@ -53,11 +53,11 @@ deploy/                        Kubernetes 매니페스트
 
 ## 매치메이커 구조 핵심
 
-- gRPC 요청 쪽(`Service`)과 매칭 루프(`Engine`, 0.5초 틱)는 서로 직접 부르지 않고 `Store`만 함께 쓴다.
+- gRPC 요청 쪽(`Service`)과 매칭 루프(`Engine`, 0.5초 틱)는 서로 직접 부르지 않고 `Store`(티켓 상태, Redis)와 `Queue`(매칭 대기열, om-core)만 함께 쓴다.
 - `Store`는 티켓과 대기열을 Redis에 둔다. 구현은 이것 하나다(메모리 구현은 없앴다). 키는 `mm:ticket:{id}`(Hash), `mm:player:{playerId}`(진행 중 티켓 ID), `mm:queue:{mode}`(Sorted Set, 점수는 생성 시각 ms), `mm:seq`(순번).
   - 상태를 바꾸는 메서드(`TryAdd`, `Transition`, `Assign`, `ExpireIfIdle`, `Touch`)는 `lua/`의 스크립트 하나로 실행되어 원자적이다. 취소와 할당 시작이 겹쳐도 하나만 성공한다.
-  - 대기열은 상태의 색인이다. "Queued ⇔ 대기열에 있음"이 늘 성립하도록 상태를 바꾸는 스크립트가 대기열도 함께 고친다. 대기열만 따로 고치는 메서드는 두지 않는다. 엔진은 `Queued`로 읽기만 하고, 꺼내기와 되돌리기는 상태 전이(Queued → Allocating, Allocating → Queued)로 한다.
-  - 같은 시각 티켓은 대기열 멤버 앞의 순번(0으로 채운 20자리)으로 만든 순서를 지킨다. 할당에 실패해 되돌아온 티켓은 원래 자리로 들어간다.
+  - 대기열은 상태의 색인이다. "Queued ⇔ 대기열에 있음"이 늘 성립하도록 상태를 바꾸는 스크립트가 대기열도 함께 고친다. 대기열만 따로 고치는 메서드는 두지 않는다. 엔진은 매치를 `Queue`에서 받고, Redis 대기열은 만료할 티켓을 찾거나 대기 인원을 셀 때만 `Queued`로 읽는다. 꺼내기와 되돌리기는 상태 전이(Queued → Allocating, Allocating → Queued)로 한다.
+  - 같은 시각 티켓은 대기열 멤버 앞의 순번(0으로 채운 20자리)으로 만든 순서를 지킨다. 매칭 순서는 MMF가 정하므로 이 순서는 매칭에 쓰이지 않는다.
   - 끝난 티켓과 플레이어 키는 보관 기간(`ticketRetention`, 300s) 뒤 Redis `EXPIRE`로 지워진다. 시각은 밀리초로 저장한다(Lua 숫자는 double).
   - 스크립트가 티켓 Hash에서 읽은 값으로 키를 만들어서 Redis Cluster는 지원하지 않는다(단일 Redis 또는 Sentinel).
 - `Get`과 `Queued`가 돌려주는 `*Ticket`은 읽은 시점의 사본이다. 서비스와 엔진은 읽기만 하고, 상태는 `Store` 메서드로만 바꾼다.
@@ -66,7 +66,8 @@ deploy/                        Kubernetes 매니페스트
   - `routing.Router`: `Direct` | `Quilkin`
   - `matchmaking.Queue`: `openmatch.Queue`(om-core) | `FakeQueue`(om-core 없이 테스트, 활성화가 바로 반영됨)
   - `Clock`: 테스트에서 가짜 시계로 시간을 돌린다
-- 매칭 규칙은 `MatchFunc`(지금은 `FIFOMatch`)라는 순수 함수다. Engine이 `Store.Queued`로 대기 티켓을 받아 규칙에 넘기고, 규칙이 고른 티켓마다 Queued → Allocating 전이로 꺼낸다. 읽은 뒤 취소된 티켓은 전이가 실패해 빠진다. Open Match 2의 MMF 자리다.
+- 매칭 규칙은 `MatchFunc`(지금은 `FIFOMatch`)라는 순수 함수이고, MMF 서버(`openmatch.MMF`)가 om-core의 호출을 받아 부른다. 엔진은 `Queue.Matches`로 매치를 받아 티켓마다 Queued → Allocating 전이로 꺼낸다. 매치를 만든 뒤 취소·만료된 티켓은 전이가 실패해 빠진다. MMF는 생성 시각(같으면 티켓 ID) 순으로 매칭하므로, 할당에 실패해 되돌아온 티켓은 원래 자리(앞쪽)로 돌아간다.
+- om-core에서 켜진 티켓이 Redis에서 Queued인 티켓과 같도록 맞춘다. om-core는 매치에 넣은 티켓을 스스로 끈다. 그래서 엔진의 `processMode`는 매치 받기 → 할당 → 다시 켜기 세 단계다. 할당 중에는 Redis만 바꾸고, 끝에서 받은 티켓 가운데 할당한 티켓과 전이에서 걸러진 티켓(이미 취소·만료됨)을 뺀 나머지를 한 번에 다시 켠다. 걸러진 티켓을 켜면 매 틱 매치에 나왔다가 걸러지기를 되풀이한다. 만료한 티켓은 om-core에서 끈다. Redis를 먼저 바꾸고 om-core에 반영한다. 다시 켜지 못하면 그 티켓이 `queueTimeout`까지 매치에 나오지 않으므로 오류로 알리고, 끄지 못하면 경고만 남긴다(매치에 한 번 나왔다가 전이에서 걸러질 뿐이다).
 - 도메인 오류는 `matchmaking`에서 sentinel(`ErrXxx`)이나 오류 타입으로 만들고, `server`가 gRPC 상태 코드로 번역한다.
 
 ## Go 규칙
@@ -104,5 +105,5 @@ buf lint && buf generate
 - 할당 호출에 `allocationTimeout`(기본 10s)을 걸었다. 할당에 성공하지 못하면 이유(빈 서버 없음, 오류, 시간 초과)와 상관없이 대기열의 원래 자리로 돌려보내고 `noCapacityBackoff`만큼 쉰다. 실패가 계속되면 `queueTimeout`에 걸려 `EXPIRED`로 끝난다. 오류 횟수(`maxAllocationErrors`)는 없앴다. 일시적 오류 재시도는 M3의 할당기 재시도가 맡는다. 할당 실패로 `FAILED`가 되는 경로는 없다.
 - CI(GitHub Actions) 추가.
 - 티켓과 대기열을 Redis로 옮겼다(M3의 첫 작업). R1(`Store`와 Lua 스크립트), R2(엔진·서비스 전환, 메모리 Store·`Pool` 삭제), R4(`deploy/k8s/redis.yaml`, 문서 갱신) 완료. R3(Allocating에 갇힌 티켓 정리)은 하지 않기로 했다. 다음 후보는 OM2 3단계(MMF 분리와 매치메이커 연결).
-- OM2 3단계 진행 중. 3a: `matchmaking.Queue` 인터페이스와 om-core 구현(`openmatch.Queue`, `openmatch.MMF`). 티켓 ID는 om-core가 만든 값을 그대로 매치메이커 티켓 ID로 쓴다(짐작할 수 있는 값이라 인증이 생기면 티켓 주인만 조회·취소하게 막는다). 3b-2: `openMatch` 설정과 MMF gRPC 서버(50502, 스트림 패닉 복구). 3b-3: 테스트용 `FakeQueue`(om-core 내부는 흉내 내지 않고 `Queue` 인터페이스의 약속만 지킨다. om-core는 CI에서 돌지 않아 서비스·엔진 단위 테스트가 이것을 쓴다). 3b-4: 서비스가 `Queue`를 쓴다. `CreateTicket`은 om-core에 꺼진 티켓을 만들고, 그 ID로 Redis에 저장한 뒤, 마지막에 켠다. 켜지 못하면 `FAILED`로 끝낸다(지금 `FAILED`로 가는 유일한 경로). 취소하면 om-core 티켓도 끈다(실패해도 취소는 성공). om-core에는 티켓을 지우는 API가 없어서 꺼진 티켓은 `queueTimeout` 뒤 om-core가 지운다. 엔진은 아직 Redis 대기열로 매칭한다. 다음은 엔진을 `Queue`로 옮기는 3b-5와 통합 테스트 3b-6.
+- OM2 3단계 진행 중. 3a: `matchmaking.Queue` 인터페이스와 om-core 구현(`openmatch.Queue`, `openmatch.MMF`). 티켓 ID는 om-core가 만든 값을 그대로 매치메이커 티켓 ID로 쓴다(짐작할 수 있는 값이라 인증이 생기면 티켓 주인만 조회·취소하게 막는다). 3b-2: `openMatch` 설정과 MMF gRPC 서버(50502, 스트림 패닉 복구). 3b-3: 테스트용 `FakeQueue`(om-core 내부는 흉내 내지 않고 `Queue` 인터페이스의 약속만 지킨다. om-core는 CI에서 돌지 않아 서비스·엔진 단위 테스트가 이것을 쓴다). 3b-4: 서비스가 `Queue`를 쓴다. `CreateTicket`은 om-core에 꺼진 티켓을 만들고, 그 ID로 Redis에 저장한 뒤, 마지막에 켠다. 켜지 못하면 `FAILED`로 끝낸다(지금 `FAILED`로 가는 유일한 경로). 취소하면 om-core 티켓도 끈다(실패해도 취소는 성공). om-core에는 티켓을 지우는 API가 없어서 꺼진 티켓은 `queueTimeout` 뒤 om-core가 지운다. 3b-5: 엔진이 `Queue.Matches`(om-core → MMF)로 매치를 받는다. 할당하지 못한 티켓은 틱 끝에서 한 번에 다시 켠다(할당한 티켓과 전이에서 걸러진 티켓은 빼고). 만료한 티켓은 om-core에서 끈다. Redis 대기열은 만료 검사와 대기 인원 지표에만 쓴다. `docs/matchmaker-architecture.html`은 아직 엔진이 Redis 대기열을 읽어 매칭하는 흐름으로 그려져 있어 따로 고친다. 다음은 통합 테스트 3b-6.
 - API 게이트웨이 추가: 생성된 grpc-gateway 라우트, 요청 ID(`X-Request-Id` → 메타데이터 `x-request-id`) 전파, 요청별 시간 제한(504), `/docs`(Swagger UI), `/readyz`. 게이트웨이는 매치메이커 `internal`을 import할 수 없어서 생성된 gRPC 인터페이스로만 테스트한다. 다음 작업은 M2 개발용 인증.

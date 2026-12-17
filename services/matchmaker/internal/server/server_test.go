@@ -58,9 +58,10 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	t.Cleanup(func() { _ = rdb.Close() })
 	store := matchmaking.NewStore(rdb, time.Minute)
 	gameModes := matchmaking.NewGameModes(modes)
-	svc := matchmaking.NewService(store, &matchmaking.FakeQueue{}, gameModes, opts.QueueTimeout,
-		matchmaking.SystemClock, m, log)
-	engine := matchmaking.NewEngine(gameModes, store, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
+	// 서비스가 만든 티켓을 엔진이 매칭하려면 같은 대기열을 써야 한다.
+	queue := &matchmaking.FakeQueue{}
+	svc := matchmaking.NewService(store, queue, gameModes, opts.QueueTimeout, matchmaking.SystemClock, m, log)
+	engine := matchmaking.NewEngine(gameModes, store, queue, &allocation.Fake{Address: "192.168.0.10", Port: 7777},
 		routing.Direct{}, opts, matchmaking.SystemClock, m, log)
 
 	srv, _ := NewGRPCServer(svc, log)

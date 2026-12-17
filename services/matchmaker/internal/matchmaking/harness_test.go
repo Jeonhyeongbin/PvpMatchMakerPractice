@@ -155,7 +155,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	m := metrics.New(prometheus.NewRegistry())
 	log := slog.New(slog.DiscardHandler)
 	h.svc = NewService(h.store, h.queue, h.modes, opts.QueueTimeout, h.clock, m, log)
-	h.engine = NewEngine(h.modes, h.store, h.allocator, o.router, opts, h.clock, m, log)
+	h.engine = NewEngine(h.modes, h.store, h.queue, h.allocator, o.router, opts, h.clock, m, log)
 	return h
 }
 

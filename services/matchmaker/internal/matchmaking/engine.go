@@ -23,8 +23,9 @@ const (
 	PlayersAnnotation = "matchmaker/players"
 )
 
-// shutdownCleanupTimeout은 종료 중에 할당이 끊긴 플레이어를 대기열로 되돌릴 때 쓰는 시간 제한이다.
-const shutdownCleanupTimeout = 2 * time.Second
+// cleanupTimeout은 서비스 종료 중(ctx 취소)에도 끝내야 하는 정리 작업의 시간 제한이다.
+// 할당이 끊긴 플레이어를 대기열로 되돌리거나, 할당하지 못한 티켓을 om-core에서 다시 켤 때 쓴다.
+const cleanupTimeout = 2 * time.Second
 
 // 할당 결과 지표의 result 라벨 값.
 const (
@@ -62,14 +63,21 @@ var SystemClock Clock = systemClock{}
 
 // Engine은 매칭 루프 한 번(RunOnce)의 로직이다. 테스트에서 직접 호출할 수 있도록 주기 실행(Run)과 나눴다.
 //  1. 오래 기다렸거나 조회가 끊긴 대기 티켓 만료
-//  2. 모드별로 매치를 만들 수 있으면 GameServer를 할당하고 결과를 티켓에 기록
+//  2. 모드별로 om-core(Queue)에서 매치를 받아 GameServer를 할당하고 결과를 티켓에 기록
 //
-// 대기열은 Store가 상태의 색인으로 관리한다. 엔진은 대기열을 읽기만 하고, 티켓을 꺼내거나 되돌리는 일은
-// 상태 전이(Queued → Allocating, Allocating → Queued)로 한다. 끝난 티켓은 보관 기간이 지나면 Redis가 지운다.
+// 티켓 상태의 기준은 Store(Redis)이고, 매치는 Queue(om-core)가 매칭 규칙(MMF)으로 만든다.
+// om-core에서 켜진 티켓이 Redis에서 Queued인 티켓과 같도록 둘을 맞춘다.
+//   - Queue가 매치에 넣은 티켓은 om-core가 스스로 끈다. 엔진은 Queued → Allocating 전이로 한 번 더 거른다.
+//   - 할당하지 못한 티켓은 Queued로 되돌리고, 틱 끝에서 om-core에서 한 번에 다시 켠다(processMode).
+//   - 만료한 티켓은 om-core에서 끈다.
+//   - Redis를 먼저 바꾸고 om-core에 반영한다.
+//
+// Redis 대기열(Store.Queued)은 매칭 순서에는 쓰지 않고, 만료할 티켓을 찾거나 대기 인원을 셀 때 쓴다.
+// 끝난 티켓은 보관 기간이 지나면 Redis가 지운다.
 type Engine struct {
 	modes     *GameModes
-	match     MatchFunc
 	store     *Store
+	queue     Queue
 	allocator allocation.Allocator
 	router    routing.Router
 	opts      Options
@@ -81,10 +89,10 @@ type Engine struct {
 	retryAfter map[string]time.Time
 }
 
-func NewEngine(modes *GameModes, store *Store, allocator allocation.Allocator, router routing.Router,
+func NewEngine(modes *GameModes, store *Store, queue Queue, allocator allocation.Allocator, router routing.Router,
 	opts Options, clock Clock, m *metrics.Metrics, log *slog.Logger) *Engine {
 	return &Engine{
-		modes: modes, match: FIFOMatch, store: store, allocator: allocator, router: router,
+		modes: modes, store: store, queue: queue, allocator: allocator, router: router,
 		opts: opts, clock: clock, metrics: m, log: log,
 		retryAfter: make(map[string]time.Time),
 	}
@@ -142,12 +150,15 @@ func (e *Engine) RunOnce(ctx context.Context) error {
 }
 
 // expireQueuedTickets는 대기 티켓을 두 가지 규칙으로 정리한다. 두 함수 모두 모양이 같다.
-//  1. 대기열 읽기(Store.Queued)  2. 조건에 맞는 티켓을 Expired로 바꾸기  3. 지표·로그 남기기
+//  1. 대기열 읽기(Store.Queued)  2. 조건에 맞는 티켓을 Expired로 바꾸기  3. 마무리(om-core에서 끄기, 지표·로그)
 //
-// Expired로 바꾸는 스크립트가 대기열에서도 뺀다. 읽은 뒤 그사이 매칭되거나 취소된 티켓은 전이가 실패해 건너뛴다.
+// Expired로 바꾸는 스크립트가 Redis 대기열에서도 빼고, om-core 티켓은 finishExpired가 끈다.
+// 읽은 뒤 그사이 매칭되거나 취소되거나 조회된 티켓은 전이가 실패해 건너뛴다. 이런 티켓은 끄지 않는다.
+//
+// om-core에는 대기 티켓을 읽는 API가 없어서, 만료할 티켓은 Redis 대기열에서 찾는다.
 //
 // 저장소 오류가 나면 그 자리에서 멈춘다. 저장소가 이상하면 다음 호출도 실패할 가능성이 크기 때문이다.
-// 오류 전에 Expired로 바꾼 티켓은 기록하고, 나머지는 다음 틱에 다시 검사한다.
+// 오류 전에 Expired로 바꾼 티켓은 마무리하고, 나머지는 다음 틱에 다시 검사한다.
 func (e *Engine) expireQueuedTickets(ctx context.Context, now time.Time) error {
 	return errors.Join(e.expireOldTickets(ctx, now), e.expireIdleTickets(ctx, now))
 }
@@ -171,14 +182,14 @@ func (e *Engine) expireOldTickets(ctx context.Context, now time.Time) error {
 				continue // 읽은 뒤 지워졌다.
 			}
 			if err != nil {
-				e.recordExpired(mode.Name, old, reason)
+				e.finishExpired(ctx, mode.Name, old, reason)
 				return fmt.Errorf("expire old ticket %s: %w", t.ID, err)
 			}
 			if ok {
 				old = append(old, t)
 			}
 		}
-		e.recordExpired(mode.Name, old, reason)
+		e.finishExpired(ctx, mode.Name, old, reason)
 	}
 	return nil
 }
@@ -203,71 +214,104 @@ func (e *Engine) expireIdleTickets(ctx context.Context, now time.Time) error {
 				continue // 읽은 뒤 지워졌다.
 			}
 			if err != nil {
-				e.recordExpired(mode.Name, idle, reason)
+				e.finishExpired(ctx, mode.Name, idle, reason)
 				return fmt.Errorf("expire idle ticket %s: %w", t.ID, err)
 			}
 			if ok {
 				idle = append(idle, t)
 			}
 		}
-		e.recordExpired(mode.Name, idle, reason)
+		e.finishExpired(ctx, mode.Name, idle, reason)
 	}
 	return nil
 }
 
-// recordExpired는 Expired로 바꾼 티켓을 지표와 로그에 남긴다.
-func (e *Engine) recordExpired(gameMode string, expired []*Ticket, reason string) {
+// finishExpired는 Expired로 바꾼 티켓을 om-core에서 끄고 지표와 로그에 남긴다.
+//
+// 끄지 않으면 조회가 끊겨 만료된 티켓이 om-core에서는 켜진 채라 매치에 나온다. 전이에서 걸러지지만
+// 함께 묶인 플레이어의 매치가 한 번 깨진다. om-core가 매치에 넣으며 끄므로 갇히는 티켓은 없다.
+// 그래서 끄지 못해도 오류로 돌려주지 않고 경고만 남긴다.
+// 오래 기다려 만료된 티켓은 om-core도 같은 때(만든 시각 + QueueTimeout) 스스로 지운다.
+func (e *Engine) finishExpired(ctx context.Context, gameMode string, expired []*Ticket, reason string) {
 	if len(expired) == 0 {
 		return
 	}
-	for _, t := range expired {
+	ids := make([]string, len(expired))
+	for i, t := range expired {
+		ids[i] = t.ID
 		e.recordCompleted(t, StatusExpired)
+	}
+	if err := e.queue.Deactivate(ctx, ids); err != nil {
+		e.log.Warn("could not deactivate expired tickets", "game_mode", gameMode, "tickets", len(ids), "err", err)
 	}
 	e.log.Info("tickets expired", "game_mode", gameMode, "tickets", len(expired), "reason", reason)
 }
 
-// processMode는 한 게임 모드의 매치를 만들어 할당한다. 저장소 오류가 나면 이 모드는 이번 틱에 멈춘다.
+// processMode는 한 게임 모드의 매치를 om-core에서 받아 할당한다.
+//  1. 매치 받기: 받은 티켓은 om-core에서 꺼진다.
+//  2. 할당: 다시 켜지 않을 티켓(할당한 티켓, 전이에서 걸러진 티켓)을 done에 적는다.
+//  3. 다시 켜기: done에 없는 티켓을 한 번에 켠다. 켜지 않으면 Redis에서는 Queued인데
+//     om-core에서 꺼져 있어서, QueueTimeout이 지나 만료될 때까지 매치에 나오지 않는다.
+//
+// 3은 2에서 Redis를 다 바꾼 뒤에 하므로 "Redis를 먼저 바꾸고 om-core에 반영한다"는 순서가 지켜진다.
 func (e *Engine) processMode(ctx context.Context, mode *GameMode) error {
 	if e.backingOff(mode.Name) {
 		return nil
 	}
-
-	// 대기 티켓을 보고 매칭 규칙(MatchFunc)이 고른 매치를 차례로 할당한다.
-	// 할당이 실패하면 남은 매치는 대기열에 그대로 두고 다음 틱으로 미룬다.
-	waiting, err := e.store.Queued(ctx, mode.Name)
+	// 오류가 나도 그 전에 받은 매치는 함께 온다. 이미 꺼졌으므로 할당하거나 다시 켠다.
+	matches, err := e.queue.Matches(ctx, mode)
 	if err != nil {
-		return fmt.Errorf("read %s queue: %w", mode.Name, err)
+		err = fmt.Errorf("get %s matches: %w", mode.Name, err)
 	}
-	matches := e.match(mode, waiting, e.clock.Now())
+	done := make(map[string]bool)
+	err = errors.Join(err, e.allocateMatches(ctx, mode, matches, done))
+	return errors.Join(err, e.reactivate(ctx, matches, done))
+}
+
+// allocateMatches는 매치를 차례로 할당한다. 할당에 실패하면 남은 매치는 두고 멈춘다.
+// 다시 켜지 않을 티켓을 done에 적는다. 나머지는 processMode가 다시 켠다.
+//   - 할당한 티켓
+//   - 전이에서 걸러진 티켓: 매치를 만든 뒤 취소·만료돼 이미 Queued가 아니다. 다시 켜면 매 틱 매치에
+//     나왔다가 걸러지기를 om-core가 지울 때까지 되풀이한다.
+//
+// 저장소 오류가 나면 멈춘다.
+func (e *Engine) allocateMatches(ctx context.Context, mode *GameMode, matches [][]*Ticket, done map[string]bool) error {
 	for _, chosen := range matches {
 		if ctx.Err() != nil {
 			return nil
 		}
-		// Queued → Allocating 전이가 티켓을 대기열에서 꺼낸다. 대기열을 읽은 뒤 취소·만료된 티켓은
-		// 전이가 실패하므로 매치에서 빠진다.
+		// Queued → Allocating 전이가 티켓을 Redis 대기열에서 꺼낸다. 매치를 만든 뒤 취소·만료된 티켓은
+		// 전이가 실패하므로 매치에서 빠진다. om-core는 켜고 끄는 일이 늦게 반영될 수도 있다.
 		now := e.clock.Now()
 		players := make([]*Ticket, 0, len(chosen))
 		for _, t := range chosen {
 			ok, _, err := e.store.Transition(ctx, t.ID, StatusQueued, StatusAllocating, now)
 			if errors.Is(err, ErrTicketNotFound) {
-				continue // 읽은 뒤 지워졌다.
+				done[t.ID] = true // 끝난 지 오래돼 지워졌다.
+				continue
 			}
 			if err != nil {
-				// 아직 보지 않은 티켓은 Queued 그대로라 대기열에 남아 있다.
 				// 이미 Allocating으로 바꾼 티켓만 Queued로 되돌린다.
 				return errors.Join(
 					fmt.Errorf("begin allocation for ticket %s: %w", t.ID, err),
 					e.returnToQueue(ctx, players))
 			}
-			if ok {
-				players = append(players, t)
+			if !ok {
+				done[t.ID] = true
+				continue
 			}
+			players = append(players, t)
 		}
 		if len(players) < mode.MinPlayers {
 			return e.returnToQueue(ctx, players)
 		}
 
 		allocated, err := e.allocateMatch(ctx, mode, players)
+		if allocated {
+			for _, p := range players {
+				done[p.ID] = true
+			}
+		}
 		if !allocated || err != nil {
 			return err
 		}
@@ -315,7 +359,7 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		// 종료 중에 끊긴 호출은 실패로 보지 않는다. 지표도 백오프도 없이 대기열로만 돌려보낸다.
 		// ctx는 이미 취소됐으므로 그대로 쓰면 되돌리기마저 실패해 티켓이 Allocating에 갇힌다.
 		// 취소는 물려받지 않고 시간 제한만 건 ctx로 정리한다.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownCleanupTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		if err := e.returnToQueue(cleanupCtx, players); err != nil {
 			// 종료 중에는 safeRunOnce가 오류 로그를 남기지 않으므로 여기서 남긴다.
@@ -367,8 +411,8 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 	return false, e.returnToQueue(ctx, players)
 }
 
-// returnToQueue는 할당 중인 티켓을 Queued로 되돌린다. 전이가 티켓을 대기열에 다시 넣는다.
-// 대기열은 생성 순이라, 오래 기다린 이 티켓들은 원래 자리(앞쪽)로 돌아간다.
+// returnToQueue는 할당 중인 티켓을 Queued로 되돌린다. 전이가 티켓을 Redis 대기열에 다시 넣는다.
+// om-core에서 다시 켜는 일은 processMode가 끝에서 한다.
 // 한 명이 실패해도 나머지는 계속 되돌린다. 실패한 티켓은 Allocating에 남으므로 오류로 알린다.
 func (e *Engine) returnToQueue(ctx context.Context, players []*Ticket) error {
 	now := e.clock.Now()
@@ -379,6 +423,37 @@ func (e *Engine) returnToQueue(ctx context.Context, players []*Ticket) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// reactivate는 매치로 받은 티켓 가운데 done에 없는 티켓을 om-core에서 다시 켠다.
+// 할당하지 못한 티켓은 Redis에서 Queued이거나(손대지 않았거나 되돌렸다) Allocating이다(되돌리기 실패).
+// Allocating인 티켓은 매치에 한 번 나왔다가 전이에서 걸러지고, 그다음부터는 done에 들어가 켜지지 않는다.
+// 켜지 못하면 그 티켓들은 만료될 때까지 매치에 나오지 않으므로 오류로 알린다.
+//
+// 종료 중(ctx 취소)에도 끝나도록 취소는 물려받지 않고 시간 제한만 건 ctx로 켠다.
+func (e *Engine) reactivate(ctx context.Context, matches [][]*Ticket, done map[string]bool) error {
+	var ids []string
+	for _, players := range matches {
+		for _, t := range players {
+			if !done[t.ID] {
+				ids = append(ids, t.ID)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := e.queue.Activate(cleanupCtx, ids); err != nil {
+		err = fmt.Errorf("reactivate %d unallocated tickets: %w", len(ids), err)
+		if ctx.Err() != nil {
+			// 종료 중에는 safeRunOnce가 오류 로그를 남기지 않으므로 여기서 남긴다.
+			e.log.Error("could not reactivate tickets during shutdown", "err", err)
+		}
+		return err
+	}
+	return nil
 }
 
 func (e *Engine) backingOff(gameMode string) bool {

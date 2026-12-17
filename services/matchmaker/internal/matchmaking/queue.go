@@ -20,7 +20,7 @@ type Queue interface {
 	Create(ctx context.Context, t *Ticket, expiresAt time.Time) (id string, err error)
 	// Activate는 티켓을 켠다. 켜진 티켓만 매칭 대상이 된다.
 	Activate(ctx context.Context, ticketIDs []string) error
-	// Deactivate는 티켓을 끈다. 취소할 때 쓴다.
+	// Deactivate는 티켓을 끈다. 취소하거나 만료할 때 쓴다.
 	Deactivate(ctx context.Context, ticketIDs []string) error
 	// Matches는 게임 모드 하나의 켜진 티켓으로 매치를 만든다. 매치에 든 티켓은 꺼진다.
 	// 돌려주는 티켓에는 ID, PlayerID, GameMode, CreatedAt만 들어 있다.

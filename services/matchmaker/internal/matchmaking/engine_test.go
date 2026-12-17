@@ -272,3 +272,122 @@ func TestQuilkinRoutingHidesGameServerAndRegistersUniqueTokens(t *testing.T) {
 		t.Errorf("registered tokens = %v, want %v", registered, want)
 	}
 }
+
+// assertActive는 티켓들이 대기열(om-core)에서 켜져 있는지 확인한다. 켜진 티켓만 매치에 나온다.
+func (h *harness) assertActive(want bool, tickets ...*Ticket) {
+	h.t.Helper()
+	for _, tk := range tickets {
+		if got := h.queue.IsActive(tk.ID); got != want {
+			h.t.Errorf("ticket %s (%s): active = %v, want %v", tk.ID, tk.PlayerID, got, want)
+		}
+	}
+}
+
+// 대기열은 매치에 넣은 티켓을 끈다. 할당에 실패하면 엔진이 다시 켜야 다음 매치에 나온다.
+func TestFailedAllocationReactivatesPlayers(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	h.allocator.Then(allocation.ErrNoCapacity)
+	a, b := h.enqueue("a"), h.enqueue("b")
+
+	h.tick()
+
+	h.assertStatus(StatusQueued, a, b)
+	h.assertActive(true, a, b)
+}
+
+// 첫 매치의 할당이 실패하면 남은 매치는 할당하지 않고 다시 켠다. 백오프가 끝나면 둘 다 할당된다.
+func TestRemainingMatchesAreReactivatedWhenAllocationFails(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	h.allocator.Then(allocation.ErrNoCapacity)
+	a, b, c, d := h.enqueue("a"), h.enqueue("b"), h.enqueue("c"), h.enqueue("d")
+
+	h.tick() // 대기열이 [a b] [c d]를 돌려주고 넷 모두 끈다. [a b]의 할당이 실패한다.
+	h.assertStatus(StatusQueued, a, b, c, d)
+	h.assertActive(true, a, b, c, d)
+	if n := len(h.allocator.Requests()); n != 1 {
+		t.Fatalf("allocation requests = %d, want 1", n)
+	}
+
+	h.advance(3 * time.Second) // 백오프(2초)를 넘긴다
+	h.tick()
+	h.assertStatus(StatusMatched, a, b, c, d)
+	h.assertActive(false, a, b, c, d) // 할당한 티켓은 다시 켜지 않는다.
+}
+
+// 매치를 받은 뒤 취소된 티켓이 빠져 인원이 모자라면 이번 틱은 멈춘다.
+// 남은 플레이어는 다시 켜고, 걸러진 티켓은 켜지 않는다. 다음 틱에 다시 매칭된다.
+func TestShortMatchStopsTickAndReactivatesOthers(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	a, b, c, d := h.enqueue("a"), h.enqueue("b"), h.enqueue("c"), h.enqueue("d")
+	// 대기열에서는 켜진 채로, Redis 상태만 Cancelled로 바꿔 "매치에는 들었는데 이미 취소된" 상태를 만든다.
+	h.redis.HSet(keyTicket+b.ID, "status", StatusCancelled.String())
+
+	h.tick() // [a b]는 b의 전이가 실패해 a 혼자 남는다. 여기서 멈추고 [c d]는 손대지 않는다.
+
+	h.assertStatus(StatusQueued, a, c, d)
+	h.assertActive(true, a, c, d)
+	// 다시 켜면 b는 매 틱 매치에 나왔다가 걸러지기를 되풀이한다.
+	h.assertActive(false, b)
+	if n := len(h.allocator.Requests()); n != 0 {
+		t.Fatalf("allocation requests = %d, want 0", n)
+	}
+
+	h.tick() // 백오프가 없으므로 바로 다시 매칭된다.
+	h.assertStatus(StatusMatched, a, c)
+	h.assertStatus(StatusQueued, d)
+}
+
+// 할당 중에 서비스가 꺼지면 이번 매치는 되돌리고 남은 매치도 다시 켠다.
+func TestShutdownReactivatesRemainingMatches(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	h.allocator.Then(errHang)
+	a, b, c, d := h.enqueue("a"), h.enqueue("b"), h.enqueue("c"), h.enqueue("d")
+
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		<-h.allocator.hanging // [a b]의 할당 호출이 멈춘 걸 확인하고
+		stop()                // 서비스 종료
+	}()
+	if err := h.engine.RunOnce(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunOnce = %v, want context.Canceled", err)
+	}
+
+	h.assertStatus(StatusQueued, a, b, c, d)
+	h.assertActive(true, a, b, c, d)
+}
+
+// 대기열에서 매치를 받지 못하면 틱이 오류를 돌려주고, 티켓은 그대로 기다린다.
+func TestMatchesErrorFailsTickAndLeavesTicketsWaiting(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	a, b := h.enqueue("a"), h.enqueue("b")
+	boom := errors.New("om-core unavailable")
+	h.queue.MatchesErr = boom
+
+	if err := h.engine.RunOnce(t.Context()); !errors.Is(err, boom) {
+		t.Fatalf("RunOnce = %v, want %v", err, boom)
+	}
+	h.assertStatus(StatusQueued, a, b)
+	h.assertActive(true, a, b)
+	if n := len(h.allocator.Requests()); n != 0 {
+		t.Fatalf("allocation requests = %d, want 0", n)
+	}
+
+	h.queue.MatchesErr = nil // 대기열이 돌아오면 그대로 매칭된다.
+	h.tick()
+	h.assertStatus(StatusMatched, a, b)
+}
+
+// 되돌린 티켓을 다시 켜지 못하면 그 티켓은 만료될 때까지 매치에 나오지 않는다. 그래서 오류로 알린다.
+func TestReactivateFailureIsReported(t *testing.T) {
+	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
+	h.allocator.Then(allocation.ErrNoCapacity)
+	a, b := h.enqueue("a"), h.enqueue("b")
+	boom := errors.New("om-core unavailable")
+	h.queue.ActivateErr = boom
+
+	if err := h.engine.RunOnce(t.Context()); !errors.Is(err, boom) {
+		t.Fatalf("RunOnce = %v, want %v", err, boom)
+	}
+	h.assertStatus(StatusQueued, a, b)
+	h.assertActive(false, a, b)
+}
