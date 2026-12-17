@@ -26,7 +26,7 @@ flowchart TB
 - ③④: 게임 패킷은 매치메이커를 거치지 않는다. 클라이언트가 Quilkin으로 보내고, Quilkin이 토큰을 보고 해당 데디서버로 넘긴다.
 - 점선은 데이터 경로가 아닌 설정·관측 경로다. Quilkin은 Agones의 GameServer 어노테이션에서 토큰과 서버 주소의 매핑을 받는다.
 
-매치메이커 내부 구조와 요청 흐름은 [매치메이커 README](../services/matchmaker/README.md#구조-그림)에 요약 그림이 있고, 더 자세한 설명은 [matchmaker-architecture.html](matchmaker-architecture.html)에 있다(내려받아 브라우저로 연다).
+매치메이커의 폴더 구성은 [매치메이커 README](../services/matchmaker/README.md#구조)에 있고, 내부 구조와 요청 흐름은 [matchmaker-architecture.html](matchmaker-architecture.html)에 그림과 함께 자세히 있다(내려받아 브라우저로 연다).
 
 ## 구성 요소별 책임
 
@@ -65,6 +65,6 @@ flowchart TB
 
 ## 설계 결정
 
-- **매치메이커는 당분간 단일 인스턴스:** 티켓과 대기열은 Redis에 있어 재시작해도 남지만, 매칭 루프가 한 곳에서만 돌아야 해서 replicas는 1이다. 여러 인스턴스로 늘리는 작업(리더 선출)은 [로드맵](roadmap.md)의 M3.
+- **매치메이커는 당분간 단일 인스턴스:** 티켓 상태는 Redis에 있어 재시작해도 남지만, 매칭 루프가 한 곳에서만 om-core에 매치를 요청해야 해서 replicas는 1이다. 여러 인스턴스로 늘리는 작업(리더 선출)은 [로드맵](roadmap.md)의 M3.
 - **Lyra 원본은 건드리지 않음:** 기능은 플러그인과 Game Feature로 추가하고, 불가피한 수정만 패치로 남긴다.
 - **최소 권한:** 매치메이커 ServiceAccount는 `gameserverallocations` 생성 권한만 갖는다.
