@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,29 +32,99 @@ func TestLoadShippedConfig(t *testing.T) {
 	}
 }
 
-// 배포 매니페스트의 ConfigMap에 들어 있는 설정도 코드와 어긋나지 않게 검사한다.
-func TestDeployManifestConfigIsValid(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "k8s", "matchmaker.yaml"))
+// manifestObject는 테스트가 배포 매니페스트에서 보는 필드만 담는다.
+// Service(spec.ports), Deployment(spec.template의 컨테이너 포트), ConfigMap(data)을 한 모양으로 읽는다.
+type manifestObject struct {
+	Kind     string `json:"kind"`
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Data map[string]string `json:"data"`
+	Spec struct {
+		Ports []struct {
+			Port       int `json:"port"`
+			TargetPort any `json:"targetPort"` // 포트 이름(문자열)이나 번호
+		} `json:"ports"`
+		Template struct {
+			Spec struct {
+				Containers []struct {
+					Ports []struct {
+						Name          string `json:"name"`
+						ContainerPort int    `json:"containerPort"`
+					} `json:"ports"`
+				} `json:"containers"`
+			} `json:"spec"`
+		} `json:"template"`
+	} `json:"spec"`
+}
+
+// readManifest는 deploy/k8s/<file>의 문서들을 읽는다.
+func readManifest(t *testing.T, file string) []manifestObject {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "k8s", file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var embedded string
+	var objs []manifestObject
 	for _, doc := range strings.Split(string(raw), "\n---\n") {
-		var obj struct {
-			Kind string            `json:"kind"`
-			Data map[string]string `json:"data"`
-		}
+		var obj manifestObject
 		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
-			t.Fatalf("parse manifest: %v", err)
+			t.Fatalf("parse %s: %v", file, err)
 		}
-		if obj.Kind == "ConfigMap" {
-			embedded = obj.Data["matchmaker.yaml"]
+		objs = append(objs, obj)
+	}
+	return objs
+}
+
+// serviceAddrs는 Service들이 여는 "이름:포트" 목록이다. 같은 네임스페이스에서는 이 주소로 접속한다.
+func serviceAddrs(objs []manifestObject) []string {
+	var addrs []string
+	for _, o := range objs {
+		if o.Kind != "Service" {
+			continue
+		}
+		for _, p := range o.Spec.Ports {
+			addrs = append(addrs, fmt.Sprintf("%s:%d", o.Metadata.Name, p.Port))
+		}
+	}
+	return addrs
+}
+
+// targetContainerPort는 Service 포트 servicePort로 들어온 요청이 닿는 컨테이너 포트 번호다. 못 찾으면 0이다.
+// targetPort가 이름이면 Deployment 컨테이너에서 같은 이름의 포트를 찾는다.
+func targetContainerPort(objs []manifestObject, servicePort int) int {
+	var target string
+	for _, o := range objs {
+		for _, p := range o.Spec.Ports {
+			if o.Kind == "Service" && p.Port == servicePort {
+				target = fmt.Sprint(p.TargetPort)
+			}
+		}
+	}
+	for _, o := range objs {
+		for _, c := range o.Spec.Template.Spec.Containers {
+			for _, p := range c.Ports {
+				if p.Name == target || fmt.Sprint(p.ContainerPort) == target {
+					return p.ContainerPort
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// loadDeployConfig는 매치메이커 매니페스트의 ConfigMap에 든 설정을 실제 로더로 읽는다.
+func loadDeployConfig(t *testing.T) Config {
+	t.Helper()
+	var embedded string
+	for _, o := range readManifest(t, "matchmaker.yaml") {
+		if o.Kind == "ConfigMap" {
+			embedded = o.Data["matchmaker.yaml"]
 		}
 	}
 	if embedded == "" {
 		t.Fatal("ConfigMap with matchmaker.yaml not found")
 	}
-
 	path := filepath.Join(t.TempDir(), "matchmaker.yaml")
 	if err := os.WriteFile(path, []byte(embedded), 0o600); err != nil {
 		t.Fatal(err)
@@ -62,6 +133,12 @@ func TestDeployManifestConfigIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return cfg
+}
+
+// 배포 매니페스트의 ConfigMap에 들어 있는 설정도 코드와 어긋나지 않게 검사한다.
+func TestDeployManifestConfigIsValid(t *testing.T) {
+	cfg := loadDeployConfig(t)
 	if cfg.Allocation.Mode != AllocatorAgones {
 		t.Errorf("deployed allocation mode = %q, want agones", cfg.Allocation.Mode)
 	}
@@ -73,34 +150,35 @@ func TestDeployManifestConfigIsValid(t *testing.T) {
 
 // 매치메이커가 접속하는 Redis Service가 매니페스트에 있는지 확인한다.
 func TestDeployRedisManifestMatchesConfig(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "k8s", "redis.yaml"))
+	cfg := loadDeployConfig(t)
+	if got := serviceAddrs(readManifest(t, "redis.yaml")); !slices.Contains(got, cfg.Redis.Addr) {
+		t.Errorf("redis services = %v, want %s (deploy ConfigMap redis.addr)", got, cfg.Redis.Addr)
+	}
+}
+
+// 매치메이커와 om-core가 서로를 부르는 주소가 매니페스트의 Service와 맞는지 확인한다.
+//   - 매치메이커 → om-core: openMatch.addr가 om-core.yaml의 Service여야 한다.
+//   - om-core → 매치메이커 MMF: mmfHost의 호스트 이름과 mmfPort가 matchmaker.yaml의 Service여야 하고,
+//     그 Service 포트가 MMF 서버가 듣는 컨테이너 포트(mmfPort)로 이어져야 한다.
+func TestDeployOpenMatchAddressesMatchServices(t *testing.T) {
+	cfg := loadDeployConfig(t)
+
+	if got := serviceAddrs(readManifest(t, "om-core.yaml")); !slices.Contains(got, cfg.OpenMatch.Addr) {
+		t.Errorf("om-core services = %v, want %s (deploy ConfigMap openMatch.addr)", got, cfg.OpenMatch.Addr)
+	}
+
+	u, err := url.Parse(cfg.OpenMatch.MMFHost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var services []string
-	for _, doc := range strings.Split(string(raw), "\n---\n") {
-		var obj struct {
-			Kind     string `json:"kind"`
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Spec struct {
-				Ports []struct {
-					Port int `json:"port"`
-				} `json:"ports"`
-			} `json:"spec"`
-		}
-		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
-			t.Fatalf("parse manifest: %v", err)
-		}
-		if obj.Kind == "Service" {
-			for _, p := range obj.Spec.Ports {
-				services = append(services, fmt.Sprintf("%s:%d", obj.Metadata.Name, p.Port))
-			}
-		}
+	mm := readManifest(t, "matchmaker.yaml")
+	want := fmt.Sprintf("%s:%d", u.Hostname(), cfg.OpenMatch.MMFPort)
+	if got := serviceAddrs(mm); !slices.Contains(got, want) {
+		t.Errorf("matchmaker services = %v, want %s (deploy ConfigMap openMatch.mmfHost, mmfPort)", got, want)
 	}
-	if !slices.Contains(services, "redis:6379") {
-		t.Errorf("redis services = %v, want redis:6379 (deploy ConfigMap redis.addr)", services)
+	if got := targetContainerPort(mm, cfg.OpenMatch.MMFPort); got != cfg.OpenMatch.MMFPort {
+		t.Errorf("matchmaker service port %d reaches container port %d, want %d (the MMF server port)",
+			cfg.OpenMatch.MMFPort, got, cfg.OpenMatch.MMFPort)
 	}
 }
 
