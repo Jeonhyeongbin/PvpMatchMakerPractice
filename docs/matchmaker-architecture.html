@@ -123,7 +123,7 @@ li{margin-bottom:6px}
       <div><b>4</b><span>gRPC 메서드</span></div>
       <div><b>6</b><span>티켓 상태</span></div>
       <div><b>2쌍</b><span>교체 가능한 구현</span></div>
-      <div><b>91</b><span>통과한 테스트</span></div>
+      <div><b>93</b><span>통과한 테스트</span></div>
     </div>
   </div>
 </header>
@@ -603,7 +603,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
 
 <section class="band alt" id="tests">
   <div class="wrap">
-    <h2>테스트 91개는 시계를 주입해서 기다리지 않는다</h2>
+    <h2>테스트 93개는 시계를 주입해서 기다리지 않는다</h2>
     <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. Redis는 <code>miniredis</code>(프로세스 안에서 도는 가짜 Redis)로, om-core는 <code>FakeQueue</code>로 대신해서 Docker나 om-core 없이 돈다. 테스트마다 새로 띄우고, 가짜 시계를 돌릴 때 miniredis 시간도 함께 돌려 보관 기간(<code>EXPIRE</code>)까지 확인한다.</p>
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
@@ -615,7 +615,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
         <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회, om-core 티켓 ID를 그대로 쓰고 켜기, 거절된 생성은 om-core에 티켓을 만들지 않음, 대기 시간이 지난 옛 티켓은 다시 참가할 때 만료, om-core 생성 실패, 켜기 실패는 Failed, 취소하면 끄기, 끄기에 실패해도 취소는 성공</td></tr>
         <tr><td><code>fake_queue_test.go</code></td><td><code>FakeQueue</code>가 약속을 지키는지: 켜진 티켓만 매칭하고 끄기, 생성 순서, 끄기, 게임 모드별 매칭, 만료, 모르는 ID 무시, 오류 주입</td></tr>
         <tr><td><code>mmf_test.go</code></td><td>생성 시각 순 정렬과 같은 시각은 티켓 ID 순, 다른 모드 티켓 제외, 매치에 못 든 티켓은 빼기, 조각 모으기, 대소문자 무시, 없는 모드 거절, 풀 크기를 대기 인원 지표로, 매칭 규칙 패닉 복구, 티켓 변환 왕복</td></tr>
-        <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 91개에 들지 않고 CI에서도 돌지 않는다</td></tr>
+        <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 93개에 들지 않고 CI에서도 돌지 않는다</td></tr>
         <tr><td><code>flow_integration_test.go</code></td><td>실제 om-core 위에서 서비스와 엔진을 함께 돌려 생성 → 매칭 → 할당, 취소한 티켓 제외(반영이 늦어 매치에 나와도 전이에서 걸러지고 같은 매치의 다른 티켓은 다시 켜짐), 할당 실패 뒤 다시 매칭, 만료. 역시 <code>integration</code> 태그</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>)과 miniredis·<code>FakeQueue</code> 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 저장소 오류는 INTERNAL, 헬스 체크와 지표</td></tr>
