@@ -7,6 +7,8 @@ flowchart TB
   C["Lyra 클라이언트 (UE5)<br/>LyraMatchmaking"]
   GW["API 게이트웨이 (Go)"]
   MM["매치메이커 (Go)"]
+  R[("Redis<br/>티켓 상태")]
+  OM["om-core (Open Match 2)<br/>매칭 대기열"]
   AG["Agones<br/>Fleet · GameServer"]
   Q["Quilkin 프록시"]
   DS["Lyra 데디서버 Pod들<br/>LyraAgones"]
@@ -14,15 +16,19 @@ flowchart TB
 
   C -->|"① HTTP/JSON: 티켓 생성 · 폴링"| GW
   GW -->|gRPC| MM
+  MM -->|"티켓 상태 (Lua)"| R
+  MM -->|"gRPC: 티켓 등록 · 매치 요청"| OM
+  OM -->|"gRPC: MMF 호출"| MM
   MM -->|"② GameServerAllocation<br/>라벨 · 어노테이션"| AG
   AG -->|"Ready → Allocated"| DS
   AG -.->|"토큰 어노테이션"| Q
   C ==>|"③ UDP 게임 패킷 + 토큰"| Q
   Q ==>|"④ 토큰 떼고 전달"| DS
-  MM & AG & Q -.->|지표| P
+  MM & OM & AG & Q -.->|지표| P
 ```
 
 - ①: 클라이언트는 티켓을 만든 뒤 폴링하다가 `MATCHED`가 되면 접속 정보(`host`, `port`, `routingToken`)를 받는다.
+- 매치메이커는 티켓 상태(상태, 접속 정보, 마지막 조회 시각)를 Redis에 두고, 매칭 대기열은 om-core에 둔다. 매칭 루프가 om-core에 매치를 요청하면, om-core가 대기 티켓을 모아 매치메이커의 MMF 서버(`FIFOMatch`)를 불러 매치를 받아 온다.
 - ③④: 게임 패킷은 매치메이커를 거치지 않는다. 클라이언트가 Quilkin으로 보내고, Quilkin이 토큰을 보고 해당 데디서버로 넘긴다.
 - 점선은 데이터 경로가 아닌 설정·관측 경로다. Quilkin은 Agones의 GameServer 어노테이션에서 토큰과 서버 주소의 매핑을 받는다.
 
@@ -33,7 +39,9 @@ flowchart TB
 | 구성 요소 | 위치 | 책임 |
 |---|---|---|
 | API 게이트웨이 | `gateway/` | 클라이언트 HTTP/JSON 요청을 gRPC로 변환, 요청 ID 전파, OpenAPI 문서와 Swagger UI. 인증은 M2 다음 작업 |
-| 매치메이커 | `services/matchmaker/` | 티켓 큐, 매치 구성, Agones 할당 요청, 플레이어별 라우팅 토큰 발급. API 계약은 `proto/matchmaking/v1` |
+| 매치메이커 | `services/matchmaker/` | 티켓 상태 관리, om-core에 티켓 등록과 매치 요청(디렉터), 매칭 규칙(MMF 서버), Agones 할당 요청, 플레이어별 라우팅 토큰 발급. API 계약은 `proto/matchmaking/v1` |
+| Redis | `deploy/k8s/redis.yaml` | 티켓 상태(`mm:ticket:{id}`)와 플레이어별 진행 중 티켓(`mm:player:{playerId}`). 상태 전이는 Lua 스크립트로 원자적으로 |
+| om-core (Open Match 2) | `deploy/k8s/om-core.yaml` | 매칭 대기열. 켜진 티켓을 게임 모드별로 모아 MMF에 넘기고, 매치에 든 티켓은 끈다. 대기 시간이 지난 티켓은 지운다 |
 | LyraMatchmaking | `unreal/Plugins/LyraMatchmaking` | 클라이언트에서 매치메이커 호출, 배정된 주소로 `ClientTravel`, 패킷에 토큰 추가 |
 | LyraAgones | `unreal/Plugins/LyraAgones` | 서버 생명주기(Ready, Health, Shutdown), 매칭된 플레이어만 접속 허용 |
 | Agones | 클러스터 | Fleet 관리, GameServer 할당, 자동 확장 |
@@ -41,8 +49,8 @@ flowchart TB
 
 ## 매칭에서 접속까지
 
-1. 클라이언트가 게이트웨이의 `POST /v1/tickets`로 티켓을 만들고 `GET /v1/tickets/{id}`를 폴링한다. 게이트웨이는 이를 매치메이커 gRPC(`CreateTicket`, `GetTicket`)로 바꿔 호출한다.
-2. 매치메이커가 인원을 모으면 `GameServerAllocation`을 만든다.
+1. 클라이언트가 게이트웨이의 `POST /v1/tickets`로 티켓을 만들고 `GET /v1/tickets/{id}`를 폴링한다. 게이트웨이는 이를 매치메이커 gRPC(`CreateTicket`, `GetTicket`)로 바꿔 호출한다. 매치메이커는 티켓을 om-core에 만들고 Redis에 저장한 뒤 om-core에서 켠다.
+2. 매칭 루프가 0.5초마다 om-core에 매치를 요청한다. om-core는 켜진 티켓을 매치메이커의 MMF 서버로 보내 매치를 받아 돌려준다. 매치가 나오면 매치메이커가 `GameServerAllocation`을 만든다.
    - selector: 모드별 Fleet 라벨 (`agones.dev/fleet: lyra-elimination`)
    - 라벨: `matchmaker/match-id`, `matchmaker/game-mode`
    - 어노테이션: `matchmaker/players`(허용 플레이어 목록), `quilkin.dev/tokens`(플레이어별 토큰)
@@ -65,6 +73,7 @@ flowchart TB
 
 ## 설계 결정
 
+- **대기열은 Open Match 2(om-core)에:** 대기열은 om-core가 맡고, 매칭 규칙은 매치메이커 안의 MMF 서버에 둔다. om-core에는 대기 티켓을 읽는 API가 없어서, 만료는 티켓을 만질 때(매치에서 꺼낼 때, 조회할 때) 검사한다. 옮긴 과정은 [로드맵](roadmap.md)의 "Open Match 2 도입".
 - **매치메이커는 당분간 단일 인스턴스:** 티켓 상태는 Redis에 있어 재시작해도 남지만, 매칭 루프가 한 곳에서만 om-core에 매치를 요청해야 해서 replicas는 1이다. 여러 인스턴스로 늘리는 작업(리더 선출)은 [로드맵](roadmap.md)의 M3.
 - **Lyra 원본은 건드리지 않음:** 기능은 플러그인과 Game Feature로 추가하고, 불가피한 수정만 패치로 남긴다.
 - **최소 권한:** 매치메이커 ServiceAccount는 `gameserverallocations` 생성 권한만 갖는다.
