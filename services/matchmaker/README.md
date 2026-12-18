@@ -18,6 +18,7 @@ docker run --rm -p 6379:6379 redis:7
 이미 6379 포트를 쓰는 Redis가 있으면 `-p 6380:6379`처럼 다른 포트로 띄우고 설정의 `redis.addr`을 `127.0.0.1:6380`으로 바꾼다. 키는 모두 `mm:`으로 시작한다.
 
 티켓 대기열과 매칭은 Open Match 2(om-core)가 맡으므로 om-core도 띄운다. 빌드와 실행 방법은 아래 [통합 테스트](#open-match-2om-core-통합-테스트)와 같다(gRPC 50581). om-core가 없어도 매치메이커는 시작하지만 `CreateTicket`이 `INTERNAL` 오류를 돌려주고, 매칭 루프는 틱마다 오류 로그를 남긴다.
+minikube에 올릴 때도 Redis, om-core와 함께 올린다. 순서와 명령은 [deploy/README.md](../../deploy/README.md)에 있다.
 
 ```powershell
 go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/matchmaker.yaml
@@ -86,7 +87,7 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 | `matchmaking.gameModes.<이름>` | `minPlayers`, `maxPlayers`, `maxWait`, `fleetSelector` (GameServerAllocation의 matchLabels) |
 | `redis.addr`, `redis.db` | 티켓 상태를 두는 Redis (기본 `127.0.0.1:6379`, DB 0). 비밀번호는 파일에 적지 않고 환경 변수 `REDIS_PASSWORD`로 넘긴다. Redis Cluster는 지원하지 않는다 |
 | `openMatch.addr` | Open Match 2(om-core) gRPC 주소 (기본 `127.0.0.1:50581`). 티켓을 만들고 켜고 끌 때, 매칭 루프가 매치를 요청할 때 부른다. om-core는 매치를 만들 때 아래 MMF 서버를 부른다 |
-| `openMatch.mmfHost`, `openMatch.mmfPort` | om-core가 MMF 서버에 접속할 주소 (기본 `http://127.0.0.1`, `50502`). om-core가 URL로 읽어서 `mmfHost`에는 스킴을 붙인다. 매치메이커는 `mmfPort`로 MMF 서버를 연다 |
+| `openMatch.mmfHost`, `openMatch.mmfPort` | om-core가 MMF 서버에 접속할 주소 (기본 `http://127.0.0.1`, `50502`). om-core가 URL로 읽어서 `mmfHost`에는 스킴을 붙인다. 매치메이커는 `mmfPort`로 MMF 서버를 연다. 클러스터에서는 매치메이커 Service 주소(`http://matchmaker`)를 쓴다 |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 플레이어별 토큰을 준다 |
 

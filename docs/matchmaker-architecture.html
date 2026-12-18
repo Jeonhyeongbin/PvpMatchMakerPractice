@@ -123,7 +123,7 @@ li{margin-bottom:6px}
       <div><b>4</b><span>gRPC 메서드</span></div>
       <div><b>6</b><span>티켓 상태</span></div>
       <div><b>2쌍</b><span>교체 가능한 구현</span></div>
-      <div><b>93</b><span>통과한 테스트</span></div>
+      <div><b>94</b><span>통과한 테스트</span></div>
     </div>
   </div>
 </header>
@@ -603,7 +603,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
 
 <section class="band alt" id="tests">
   <div class="wrap">
-    <h2>테스트 93개는 시계를 주입해서 기다리지 않는다</h2>
+    <h2>테스트 94개는 시계를 주입해서 기다리지 않는다</h2>
     <p>엔진과 서비스는 <code>Clock</code> 인터페이스로 현재 시각을 받는다. 테스트는 가짜 시계를 직접 앞으로 돌려서 "20초 뒤", "120초 뒤"를 즉시 만든다. 할당기는 정해 둔 결과를 차례로 돌려주는 가짜 구현으로 바꾼다. Redis는 <code>miniredis</code>(프로세스 안에서 도는 가짜 Redis)로, om-core는 <code>FakeQueue</code>로 대신해서 Docker나 om-core 없이 돈다. 테스트마다 새로 띄우고, 가짜 시계를 돌릴 때 miniredis 시간도 함께 돌려 보관 기간(<code>EXPIRE</code>)까지 확인한다.</p>
     <table class="stack">
       <thead><tr><th>파일</th><th>확인하는 것</th></tr></thead>
@@ -615,12 +615,12 @@ allocated, err := e.allocateMatch(ctx, mode, players)
         <tr><td><code>service_test.go</code></td><td>없는 모드 거부, 대소문자 무시, 중복 티켓 방지, 취소, 두 번 취소해도 성공(멱등), 매칭 후 취소 불가, 취소와 할당의 경합, 동시 생성 50회, 취소·할당 시작 경합 200회, om-core 티켓 ID를 그대로 쓰고 켜기, 거절된 생성은 om-core에 티켓을 만들지 않음, 대기 시간이 지난 옛 티켓은 다시 참가할 때 만료, om-core 생성 실패, 켜기 실패는 Failed, 취소하면 끄기, 끄기에 실패해도 취소는 성공</td></tr>
         <tr><td><code>fake_queue_test.go</code></td><td><code>FakeQueue</code>가 약속을 지키는지: 켜진 티켓만 매칭하고 끄기, 생성 순서, 끄기, 게임 모드별 매칭, 만료, 모르는 ID 무시, 오류 주입</td></tr>
         <tr><td><code>mmf_test.go</code></td><td>생성 시각 순 정렬과 같은 시각은 티켓 ID 순, 다른 모드 티켓 제외, 매치에 못 든 티켓은 빼기, 조각 모으기, 대소문자 무시, 없는 모드 거절, 풀 크기를 대기 인원 지표로, 매칭 규칙 패닉 복구, 티켓 변환 왕복</td></tr>
-        <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 93개에 들지 않고 CI에서도 돌지 않는다</td></tr>
+        <tr><td><code>queue_integration_test.go</code></td><td>실제 om-core로 켜기·매칭·다시 켜기, 끄기, 만료. <code>//go:build integration</code>이라 94개에 들지 않고 CI에서도 돌지 않는다</td></tr>
         <tr><td><code>flow_integration_test.go</code></td><td>실제 om-core 위에서 서비스와 엔진을 함께 돌려 생성 → 매칭 → 할당, 취소한 티켓 제외(반영이 늦어 매치에 나와도 전이에서 걸러지고 같은 매치의 다른 티켓은 다시 켜짐), 할당 실패 뒤 다시 매칭, 만료. 역시 <code>integration</code> 태그</td></tr>
         <tr><td><code>agones_test.go</code></td><td>할당 성공·용량 부족·경합·형식 오류 응답 해석, 포트 선택, 요청 본문 스키마, Fake 용량 제한</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>)과 miniredis·<code>FakeQueue</code> 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 취소, 저장소 오류는 INTERNAL, 헬스 체크와 지표</td></tr>
         <tr><td><code>interceptors_test.go</code></td><td>게이트웨이 요청 ID를 로그에 남기기, 성공한 폴링은 Debug로, 서버 오류는 Warn으로</td></tr>
-        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정과 Redis 주소, Redis Service, 잘못된 설정 열세 가지</td></tr>
+        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 설정의 Redis·om-core·MMF 주소가 매니페스트의 Service와 맞는지, 잘못된 설정 열세 가지</td></tr>
       </tbody>
     </table>
     <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 GitHub Actions의 Linux CI(<code>.github/workflows/ci.yml</code>)에서 돌린다.</p>
@@ -634,7 +634,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
       <ul>
         <li><b>매칭 루프는 한 곳에서만.</b> 티켓 상태는 Redis에 있어 다시 띄워도 남는다. 하지만 Pod를 여럿 띄우면 매칭 루프도 여럿 돌아 om-core에 매치를 따로 요청하므로 replicas는 1이다. M3에서 리더 선출로 매칭 루프를 한 곳에서만 돌리고, 요청 쪽만 늘린다.</li>
         <li><b>인증 없음.</b> 요청의 <code>player_id</code>를 그대로 믿는다. 게이트웨이의 플레이어 토큰 검증(M2)이 붙으면 토큰의 ID만 쓴다. om-core가 만든 티켓 ID는 짐작할 수 있는 값이라, 그때 티켓 주인만 조회·취소하게 막는다.</li>
-        <li><b>om-core는 memory 모드.</b> 지금은 om-core를 소스에서 빌드해 memory 모드로 띄운다. om-core가 다시 뜨면 켜진 티켓이 사라지고, Redis에서 Queued인 그 티켓들은 매치에 나오지 않다가 대기 120초가 지나 조회할 때 Expired로 끝난다. Kubernetes 배포 매니페스트에도 아직 om-core가 없다.</li>
+        <li><b>om-core는 memory 모드.</b> 지금은 om-core를 소스에서 빌드해 memory 모드로 띄운다. om-core가 다시 뜨면 켜진 티켓이 사라지고, Redis에서 Queued인 그 티켓들은 매치에 나오지 않다가 대기 120초가 지나 조회할 때 Expired로 끝난다. Kubernetes에서도 memory 모드 한 대로 띄운다(<code>deploy/k8s/om-core.yaml</code>). 여러 대로 늘리려면 redis 모드로 바꿔야 한다.</li>
       </ul>
       <ul>
         <li><b>폴링 방식.</b> 클라이언트가 결과를 주기적으로 묻는다. gRPC 서버 스트리밍이나 SSE로 바꾸면 지연과 요청 수가 준다.</li>

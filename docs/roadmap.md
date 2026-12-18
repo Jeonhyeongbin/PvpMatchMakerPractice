@@ -59,7 +59,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | Agones 호출에 지수 백오프·지터 재시도와 회로 차단기 (호출별 타임아웃 `allocationTimeout`은 완료) | 재시도와 장애 격리. Agones API 장애가 매치메이커 전체를 멈추지 않음 |
 | 장애 테스트 | 리더 강제 종료, Redis 재시작, Agones 오류 주입 상황의 동작을 테스트와 문서로 남김 |
 
-티켓 상태는 Redis로 옮겼다(`Store`, `deploy/k8s/redis.yaml`). 그 뒤 대기열과 매칭 호출은 Open Match 2(om-core)로 넘겼고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남았다. 리더 선출·멱등 키·재시도도 그대로 남는다.
+티켓 상태는 Redis로 옮겼다(`Store`, `deploy/k8s/redis.yaml`). 그 뒤 대기열과 매칭 호출은 Open Match 2(om-core, `deploy/k8s/om-core.yaml`)로 넘겼고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남았다. 리더 선출·멱등 키·재시도도 그대로 남는다.
 
 ### Open Match 2 도입 (단계적, 검토 중)
 
@@ -77,6 +77,8 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 - 동시에 여러 MMF 호출이 같은 티켓을 고르는 것을 막아 주지 않는다. 디렉터는 한 곳에서만 돈다(M3 리더 선출과 연결).
 - 아직 공개 프리뷰 단계라 API가 바뀔 수 있다. 마지막 태그(`v2.0.2`)가 2024-07이라 확인은 `main` 커밋(2026-11-19, `31bee6d`) 기준으로 했다. 이 커밋은 Go 1.26.10을 요구한다.
 - om-core는 Go 프로그램 하나라 소스에서 빌드해 `OM_STATE_STORAGE_TYPE=memory`로 띄우면 Redis와 Docker 없이 돈다(gRPC 50581). om-core가 부를 MMF 주소에는 스킴(`http://`)이 있어야 한다.
+- 공식 이미지는 버전 태그 없이 최신판만 있다. 그래서 배포용 이미지는 `go.mod`에 고정한 버전을 소스에서 빌드한다(`deploy/om-core/Dockerfile`). cgo를 쓰지 않고 설정은 환경 변수로만 읽어서 셸 없는 이미지에서 읽기 전용 파일 시스템으로 돌릴 수 있다.
+- gRPC 헬스 체크 API가 없어서 Kubernetes에서는 gRPC 포트(50581)에 TCP로 붙는지로 준비 상태를 본다. memory 모드는 인스턴스끼리 상태를 나누지 않아서 한 대만 띄우고, 업데이트할 때도 두 대가 겹치지 않게 Recreate로 바꾼다.
 
 | 단계 | 작업 | 완료 기준 |
 |---|---|---|
