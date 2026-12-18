@@ -5,3 +5,5 @@
 !go.sum
 !gen/
 !services/
+# om-core 이미지의 Dockerfile. 빌드 도구에 따라 Dockerfile도 컨텍스트에서 찾으므로 허용해 둔다.
+!deploy/om-core/Dockerfile
