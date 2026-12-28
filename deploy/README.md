@@ -1,6 +1,6 @@
 # 배포
 
-Kubernetes(minikube / GKE)에 올리는 매니페스트와 인프라 코드.
+Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은 클라우드 배포는 로드맵의 목표 밖).
 
 | 경로 | 내용 | 상태 |
 |---|---|---|
@@ -8,11 +8,10 @@ Kubernetes(minikube / GKE)에 올리는 매니페스트와 인프라 코드.
 | `om-core/Dockerfile` | om-core(Open Match 2) 이미지. 공식 이미지는 버전 태그 없이 최신판만 있어서, `go.mod`에 고정한 버전을 소스에서 빌드한다 | 작성됨 |
 | `k8s/om-core.yaml` | 매칭 대기열(om-core). memory 모드 한 대 Deployment(업데이트는 Recreate), Service(ClusterIP, 50581) | 작성됨 |
 | `k8s/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP, om-core가 부르는 MMF 50502 포함), RBAC(할당 권한만), ConfigMap. `redis.yaml`과 `om-core.yaml`을 먼저 적용한다 | 작성됨 |
-| `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet (모드별 `agones.dev/fleet` 라벨) | D단계 |
-| `k8s/lyra-fleetautoscaler.yaml` | Buffer 정책 FleetAutoscaler | D단계 |
-| `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | E단계 |
-| `monitoring/` | Prometheus, Grafana 대시보드 | 이후 |
-| `terraform/gke/` | GKE 클러스터, 노드 풀(Spot), 방화벽, Artifact Registry | GKE 단계 |
+| `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet (모드별 `agones.dev/fleet` 라벨). Lyra 이미지 전에는 Agones `simple-game-server`로 | M5 |
+| `k8s/lyra-fleetautoscaler.yaml` | Buffer 정책 FleetAutoscaler | M5 |
+| `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | M6 |
+| `monitoring/` | OTel Collector, Prometheus, Loki, Tempo, Grafana 대시보드 | M7 |
 
 ## minikube에 올리기
 
@@ -31,7 +30,7 @@ kubectl apply -f deploy/k8s/matchmaker.yaml
 
 ## 환경별 값
 
-같은 매니페스트를 minikube와 GKE에서 함께 쓰고, 달라지는 값만 나눈다.
+같은 매니페스트를 minikube와 GKE에서 함께 쓸 때 달라지는 값이다. GKE 열은 나중에 클라우드에 올릴 때를 위한 메모다(지금 목표 밖).
 
 | 항목 | minikube | GKE |
 |---|---|---|

@@ -1,14 +1,14 @@
 # 로드맵
 
+지금 목표는 **M7(텔레메트리와 모니터링)까지**다. M8 이후(운영 자동화, 멀티 리전, 부하 테스트)는 아래 [목표 밖](#목표-밖-m7-이후) 절에 남겨 두고, M7까지 끝낸 뒤 다시 정한다.
+
 ## 목표 아키텍처
 
 ```
-                      ┌──────────────── 리전 A (서울) ────────────────┐
-[UE 클라이언트] ─HTTP/JSON─▶ [API 게이트웨이 (Go)] ─gRPC─▶ [매치메이커 (Go) ×2, 리더 1]
-      │                       │  OpenAPI 문서                 │   │  Redis (티켓 상태), om-core (대기열·매칭)
-      │                       │                               │   └─ gRPC ─▶ 리전 B 할당
+[UE 클라이언트] ─HTTP/JSON─▶ [API 게이트웨이 (Go)] ─gRPC─▶ [매치메이커 (Go)]
+      │                       │  OpenAPI 문서                 ├─ Redis (티켓 상태), om-core (대기열·매칭)
+      │                       │                               └─ Agones 할당 (GameServerAllocation)
       │                       └─gRPC─▶ [세션 서비스 (Go)] ── PostgreSQL
-      │                                [관리자 API (Go)] ◀── [관리자 웹]
       │
       └─UDP + 토큰─▶ [Quilkin] ─▶ [Lyra 데디서버 Fleet] ── Agones
                                        │  매치 시작·종료 보고 (멱등 키)
@@ -32,7 +32,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 
 | 작업 | 완료 기준 |
 |---|---|
-| A. Windows 에디터 서버로 접속 | 클라이언트가 `open 127.0.0.1:7777`로 접속, 두 플러그인 로그 확인 |
+| A. Windows 에디터 서버로 접속 ✅ | 클라이언트가 `open 127.0.0.1:7777`로 접속, 두 플러그인 로그 확인 |
 | A-Linux. Linux 서버 패키징과 Docker 실행 | 컨테이너 서버에 Windows 클라이언트 접속 |
 | B. 클라이언트 매칭 플러그인 | 콘솔 명령 `Matchmake elimination`으로 티켓 생성, 폴링, 자동 접속. 재시도와 취소 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다 |
 | C. 데디서버 Agones 연동 | 로컬 SDK 서버로 Ready, Health, Shutdown 확인. 허용 목록에 없는 플레이어 접속 거부. 할당 뒤 일정 시간 안에 아무도 접속하지 않으면 스스로 Shutdown (매치메이커가 할당 시간 초과로 포기한 서버가 남지 않게) |
@@ -41,7 +41,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 
 | 작업 | 완료 기준 |
 |---|---|
-| `proto/` 계약 정의 | `matchmaking.v1`, `session.v1`, `admin.v1`. `buf lint`, `buf breaking`을 CI에서 실행 |
+| `proto/` 계약 정의 | `matchmaking.v1`, `session.v1`(M4). `buf lint`, `buf breaking`을 CI에서 실행 |
 | 매치메이커를 Go gRPC 서비스로 재작성 | `grpc-go`로 구현. 티켓 상태 전이, 큐 규칙, 할당 실패 처리는 v0 설계를 그대로 옮기고, 테스트 32개를 테이블 테스트로 이전. Agones 할당은 `client-go`. 헬스 체크는 gRPC Health Checking Protocol |
 | Go API 게이트웨이 | `grpc-gateway`로 HTTP/JSON 라우트 생성, OpenAPI 문서와 Swagger UI 제공, 요청 ID 전파 ✅. 플레이어 JWT 검증은 개발용 인증과 함께 |
 | 개발용 인증 | 게이트웨이가 검증할 플레이어 토큰 발급(개발용 로그인). 매칭 API는 토큰의 플레이어 ID만 신뢰. 티켓 ID는 om-core가 만든 값(밀리초 시각-순번)이라 짐작할 수 있으므로, `GetTicket`·`CancelTicket`은 티켓 주인만 부를 수 있게 막는다 |
@@ -54,12 +54,15 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | 작업 | 완료 기준 |
 |---|---|
 | 티켓·큐를 Redis로 이전 (`go-redis`, Lua 스크립트로 원자적 상태 전이) ✅ | 일관성. 여러 인스턴스가 같은 티켓을 동시에 바꿔도 하나만 성공 |
-| 매치메이커 2개 이상 실행, 매칭 루프는 Kubernetes Lease로 리더 선출 (`client-go`의 `leaderelection`) | 수평 확장과 장애 조치. 리더 Pod를 지우면 다른 Pod가 이어받음 |
-| 티켓 생성에 멱등 키 (`request_id`), 매치마다 할당 기록 | 멱등성. 클라이언트 재시도나 리더 교체로 같은 매치를 두 번 할당하지 않음 |
-| Agones 호출에 지수 백오프·지터 재시도와 회로 차단기 (호출별 타임아웃 `allocationTimeout`은 완료) | 재시도와 장애 격리. Agones API 장애가 매치메이커 전체를 멈추지 않음 |
-| 장애 테스트 | 리더 강제 종료, Redis 재시작, Agones 오류 주입 상황의 동작을 테스트와 문서로 남김 |
+| 티켓 생성에 멱등 키 (`request_id`), 매치마다 할당 기록 | 멱등성. 클라이언트 재시도나 매치메이커 재시작으로 같은 매치를 두 번 할당하지 않음 |
+| Agones 호출에 시간 제한(`allocationTimeout`), 실패하면 대기열로 돌려보내고 잠시 쉼(`noCapacityBackoff`) ✅ | 장애 격리. Agones API 장애가 매치메이커 전체를 멈추지 않음 |
+| 장애 테스트 | 매치메이커·om-core·Redis 재시작, Agones 오류 주입 상황의 동작을 테스트와 문서로 남김 |
 
-티켓 상태는 Redis로 옮겼다(`Store`, `deploy/k8s/redis.yaml`). 그 뒤 대기열과 매칭 호출은 Open Match 2(om-core, `deploy/k8s/om-core.yaml`)로 넘겼고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남았다. 리더 선출·멱등 키·재시도도 그대로 남는다.
+티켓 상태는 Redis로 옮겼다(`Store`, `deploy/k8s/redis.yaml`). 그 뒤 대기열과 매칭 호출은 Open Match 2(om-core, `deploy/k8s/om-core.yaml`)로 넘겼고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남았다. 멱등 키는 아직 남았다.
+
+할당기 안의 재시도와 회로 차단기는 만들지 않기로 했다. 할당에 실패한 플레이어는 대기열의 원래 자리로 돌아가 `noCapacityBackoff`(2초) 뒤 다시 매칭되고, `Retry-After`가 붙은 429·5xx 응답은 Kubernetes 클라이언트(`client-go`)가 스스로 다시 보낸다. 따로 만들어도 몇 초를 아끼는 정도라 구조를 단순하게 둔다.
+
+매치메이커는 한 대(replicas 1)로 둔다. 여러 대로 늘리려고 계획했던 리더 선출(Kubernetes Lease)은 하지 않기로 했다. OM2는 디렉터 여럿이 동시에 도는 것을 허용하고(아래 "Open Match 2 도입"), 같은 티켓을 두 번 할당하는 것은 Redis `Store`의 `Queued → Allocating` 전이가 막는다. 한 대로 두면 매치가 쪼개질 일도 없다.
 
 ### Open Match 2 도입 (단계적)
 
@@ -76,7 +79,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 - 활성화·비활성화는 요청이 바로 돌아오지만 om-core 캐시에 반영되기까지 시간이 걸린다(로컬 memory 모드에서 수 초 안). 취소 직후의 매칭 요청에 그 티켓이 나올 수 있으므로, 매치 결과는 Redis `Store`의 상태 전이로 한 번 더 거른다.
 - 티켓 ID는 om-core가 만든다. 티켓 수명은 최대 `OM_CACHE_TICKET_TTL_MS`(기본 600초)다.
 - 게임 서버 할당은 OM2가 하지 않는다. 할당 결과 전달용 `WatchAssignments`는 폐기 예정이라, 접속 정보는 지금처럼 매치메이커의 `GetTicket`으로 돌려준다.
-- 동시에 여러 MMF 호출이 같은 티켓을 고르는 것을 막아 주지 않는다. 공식 문서(`docs/ADVANCED.md`, `docs/MIGRATION.md`)는 이것을 의도된 설계로 보고, 겹친 티켓을 가려내고 버린 매치의 티켓을 다시 켜는 일을 디렉터에 맡긴다(OM1의 synchronizer와 evaluator는 없앴다). 디렉터를 한 곳에서만 돌리라는 요구는 없다. 이 매치메이커에서는 Redis `Store`의 `Queued → Allocating` 전이가 그 확인이라, 매치메이커 Pod가 여럿이어도 같은 티켓을 두 번 할당하지 않는다. 리더 선출(M3)은 겹침 자체를 줄이려는 선택이다.
+- 동시에 여러 MMF 호출이 같은 티켓을 고르는 것을 막아 주지 않는다. 공식 문서(`docs/ADVANCED.md`, `docs/MIGRATION.md`)는 이것을 의도된 설계로 보고, 겹친 티켓을 가려내고 버린 매치의 티켓을 다시 켜는 일을 디렉터에 맡긴다(OM1의 synchronizer와 evaluator는 없앴다). 디렉터를 한 곳에서만 돌리라는 요구는 없다. 이 매치메이커에서는 Redis `Store`의 `Queued → Allocating` 전이가 그 확인이라, 매치메이커 Pod가 여럿이어도 같은 티켓을 두 번 할당하지 않는다. 그래서 리더 선출은 하지 않고, 매치가 쪼개지지 않도록 매치메이커를 한 대로 둔다.
 - 기본값(`OM_MATCH_TICKET_DEACTIVATION_WAIT=true`)에서 om-core는 매치에 든 티켓을 끈 것을 확인한 뒤 매치를 돌려준다. 그래서 겹침은 매칭 요청 둘이 동시에 진행될 때(om-core가 여러 대면 복제가 늦을 때도) 생긴다.
 - 아직 공개 프리뷰 단계라 API가 바뀔 수 있다. 마지막 태그(`v2.0.2`)가 2024-07이라 확인은 `main` 커밋(2026-11-19, `31bee6d`) 기준으로 했다. 이 커밋은 Go 1.26.10을 요구한다.
 - om-core는 Go 프로그램 하나라 소스에서 빌드해 `OM_STATE_STORAGE_TYPE=memory`로 띄우면 Redis와 Docker 없이 돈다(gRPC 50581). om-core가 부를 MMF 주소에는 스킴(`http://`)이 있어야 한다.
@@ -88,8 +91,9 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | 0. 경계 분리 ✅ | 대기열을 `Pool` 인터페이스(`MemoryPool`)로, 게임 모드 설정을 `GameModes`로 분리. `Pool`은 이후 Redis 이전에서 없애고 대기열은 `Store`가 상태의 색인으로 함께 관리했다가, 3단계에서 om-core로 넘김 | Engine·Service가 정해진 경계로만 대기열을 씀. 기존 테스트 통과 |
 | 1. 매칭 규칙 분리 ✅ | 매치 판단(최대 인원, 최소 인원과 최대 대기)을 "대기 티켓 목록 → 매치 목록" 모양의 순수 함수 `FIFOMatch`(`MatchFunc` 타입)로 분리. 엔진은 대기 티켓을 읽기만 하고, 꺼내기와 되돌리기는 상태 전이로 처리 | 규칙 함수를 테이블 테스트로 단독 검증 |
 | 2. om-core 로컬 실행과 동작 확인 ✅ | om-core를 소스에서 빌드해 memory 모드로 띄우고, 디렉터와 MMF를 함께 둔 일회용 실험 프로그램으로 생성·활성화·매칭 요청·자동 비활성화·재활성화·모드별 Pool 필터·비활성화를 차례로 확인. 저장소 코드는 바꾸지 않음 | 확인한 동작을 위 목록에 기록 |
-| 3. MMF 분리와 매치메이커 연결 ✅ | `FIFOMatch`를 감싼 gRPC MMF 서버를 두고, 엔진이 디렉터로서 `InvokeMatchmakingFunctions` 호출. `CreateTicket` 때 om-core에 티켓을 먼저 만들고 그 ID를 매치메이커 티켓 ID로 그대로 써서 Redis `Store`에 저장한 뒤 활성화, 할당 실패 시 재활성화, 취소 시 비활성화. Redis 대기열은 없앰: 조회가 끊긴 티켓은 매치에서 꺼낼 때, 대기 시간이 지난 티켓은 읽을 때 만료하고, 대기 인원 지표는 MMF가 기록. 배포 매니페스트에 om-core 추가(클러스터에서 띄워 확인하는 것은 아직). 티켓 상태와 접속 정보는 Redis `Store`에 그대로 | 실제 om-core 위에서 생성, 매칭, 취소, 할당 실패 뒤 다시 매칭, 만료 시나리오 통과(`integration` 태그로 분리). 단위 테스트는 om-core 없이 `FakeQueue`로 |
-| 4. 정리와 비교 문서 | 리더 선출(M3)과 결합, 직접 구현과 OM2의 장단점을 ADR로 남김 | 리더 Pod를 지워도 디렉터가 이어받음. ADR 작성 |
+| 3. MMF 분리와 매치메이커 연결 ✅ | `FIFOMatch`를 감싼 gRPC MMF 서버를 두고, 엔진이 디렉터로서 `InvokeMatchmakingFunctions` 호출. `CreateTicket` 때 om-core에 티켓을 먼저 만들고 그 ID를 매치메이커 티켓 ID로 그대로 써서 Redis `Store`에 저장한 뒤 활성화, 할당 실패 시 재활성화, 취소 시 비활성화. Redis 대기열은 없앰: 조회가 끊긴 티켓은 매치에서 꺼낼 때, 대기 시간이 지난 티켓은 읽을 때 만료하고, 대기 인원 지표는 MMF가 기록. 배포 매니페스트에 om-core 추가. 티켓 상태와 접속 정보는 Redis `Store`에 그대로 | 실제 om-core 위에서 생성, 매칭, 취소, 할당 실패 뒤 다시 매칭, 만료 시나리오 통과(`integration` 태그로 분리). 단위 테스트는 om-core 없이 `FakeQueue`로. minikube에 Redis·om-core·매치메이커와 Agones(테스트 게임 서버 Fleet)를 올려 생성 → 매칭 → 할당 → `MATCHED` 확인 |
+
+4단계(리더 선출과 결합, 직접 구현과 OM2를 비교하는 ADR)는 하지 않기로 했다. 리더 선출이 필요 없는 이유는 M3 절에, 비교한 내용은 이 절의 목록에 있다.
 
 ### M4. 세션 서비스와 DB
 
@@ -108,6 +112,8 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | FleetAutoscaler | 버퍼 정책으로 시작, 이후 웹훅 오토스케일러(Go)가 대기열 길이와 할당 속도로 목표 서버 수 계산 |
 | 서버 생명주기 검증 | 매치 종료 후 Shutdown, Fleet이 Ready 서버를 다시 채우는 과정 확인 |
 
+Lyra 서버 이미지(M1)가 나오기 전에는 Agones의 테스트 게임 서버(`simple-game-server`)로 Fleet, FleetAutoscaler, 생명주기를 먼저 확인하고, 나중에 Fleet의 이미지만 Lyra로 바꾼다. 매치메이커의 실제 할당(`Allocated`, 빈 서버가 없을 때의 `UnAllocated`)은 이 게임 서버로 minikube에서 확인했다.
+
 ### M6. Quilkin
 
 | 작업 | 완료 기준 |
@@ -121,32 +127,15 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 |---|---|
 | OpenTelemetry 계측 (Go) | 게이트웨이 → 매치메이커 → Agones 할당까지 트레이스 하나로 이어짐 |
 | 수집 파이프라인 | OTel Collector → Prometheus(지표), Loki(로그), Tempo(트레이스). 데디서버 로그도 Loki로 |
-| 대시보드 | 대기열 크기, 매칭까지 걸린 시간, 할당 지연·실패율, Fleet 상태, 리전별 현황 |
+| 대시보드 | 대기열 크기, 매칭까지 걸린 시간, 할당 지연·실패율, Fleet 상태 |
 | 알림 규칙 | 할당 실패율 상승, Ready 서버 고갈, 매칭 지연 증가 |
 
-### M8. 운영 자동화와 관리자 툴
+### 목표 밖 (M7 이후)
 
-| 작업 | 완료 기준 |
+처음 계획의 M8~M10이다. M7까지 끝낸 뒤 필요하면 다시 정한다.
+
+| 묶음 | 내용 |
 |---|---|
-| CI/CD (GitHub Actions) | 테스트(`-race`), `buf` 검사와 생성 코드 확인 ✅. 남은 것: 이미지 빌드와 레지스트리 푸시, Helm lint |
-| 관리자 API와 웹 (Go 템플릿 + htmx) | 리전·모드별 대기열, 티켓 조회와 강제 취소, Fleet 스케일·드레인. 관리자 권한 분리 |
-| 인프라 코드 | Terraform으로 GKE 클러스터, Spot 노드 풀, 방화벽, 레지스트리 |
-| 로컬 환경 스크립트 | 클러스터 생성부터 Agones, 서비스 설치까지 한 번에 |
-
-### M9. 멀티 리전
-
-| 작업 | 완료 기준 |
-|---|---|
-| 클러스터 두 개 | 로컬은 minikube 프로필 두 개, 클라우드는 GKE 서울·도쿄 |
-| 리전 인지 매칭 | 클라이언트가 리전별 지연을 측정해 선호 리전을 보내고, 매치메이커가 리전별 큐로 매칭 |
-| 리전 간 할당 | Agones Allocator Service(gRPC, mTLS)로 다른 클러스터에 할당 |
-| 장애 격리 | 한 리전이 용량 부족이거나 응답이 없으면 그 리전만 차단하고 다른 리전으로 전환 |
-
-### M10. 부하·장애 테스트와 마무리
-
-| 작업 | 완료 기준 |
-|---|---|
-| 부하 생성기 (Go) | 가상 플레이어 수천 명으로 티켓 생성부터 매칭까지 측정. 처리량과 지연 분포를 문서로 |
-| 시연 영상 | 매칭, 접속, 스케일링, 리전 전환, Grafana 화면 |
-| UE 없이 돌아가는 데모 | Agones `simple-game-server`와 스크립트로 인프라 전체를 재현 |
-| 문서 | ADR 모음, 아키텍처, 운영 가이드 |
+| 운영 자동화와 관리자 툴 | 이미지 빌드와 레지스트리 푸시, Helm lint(테스트, `buf` 검사, 생성 코드 확인을 하는 CI는 이미 있다). 관리자 API와 웹(Go 템플릿 + htmx). Terraform으로 GKE 클러스터. 로컬 환경 스크립트 |
+| 멀티 리전 | 클러스터 두 개, 리전 인지 매칭, Agones Allocator Service(gRPC, mTLS)로 리전 간 할당, 리전 장애 격리 |
+| 부하 테스트와 마무리 | Go 부하 생성기(가상 플레이어 수천 명), 시연 영상, UE 없이 돌아가는 데모 |

@@ -6,7 +6,7 @@ Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에�
 
 | 항목 | 버전 |
 |---|---|
-| Unreal Engine (소스 빌드) | `5.x.y-release` ← 확정 후 기입 |
+| Unreal Engine (소스 빌드) | `5.8.4-release` |
 | Lyra Starter Game (Fab) | 엔진과 같은 버전 |
 | Agones UE SDK 플러그인 | 클러스터에 설치한 Agones 버전과 같은 릴리스 |
 
@@ -50,23 +50,25 @@ New-Item -ItemType Junction -Path "C:\경로\Lyra\Plugins\LyraMatchmaking" -Targ
 1. Fab에서 위 표와 같은 버전의 Lyra Starter Game을 받는다.
 2. `unreal/Plugins/` 아래 폴더들을 Lyra 프로젝트의 `Plugins/`에 복사한다.
 3. `unreal/patches/`의 패치를 적용한다 (있는 경우).
-4. `Lyra.uproject` 우클릭 → **Generate Visual Studio project files** → 빌드.
+4. `LyraStarterGame.uproject` 우클릭 → **Generate Visual Studio project files** → 빌드.
 
 ## 동작 확인 (A단계)
 
 서버와 클라이언트를 에디터 바이너리로 띄운다. 데디서버를 패키징하지 않아도 된다.
 
 ```powershell
-UnrealEditor.exe "C:\경로\Lyra\Lyra.uproject" /ShooterMaps/Maps/L_Expanse -server -log -port=7777
+UnrealEditor.exe "C:\경로\Lyra\LyraStarterGame.uproject" /ShooterMaps/Maps/L_Expanse -server -log -port=7777
 ```
 ```powershell
-UnrealEditor.exe "C:\경로\Lyra\Lyra.uproject" -game -log -windowed -ResX=1280 -ResY=720
+UnrealEditor.exe "C:\경로\Lyra\LyraStarterGame.uproject" -game -log -windowed -ResX=1280 -ResY=720
 ```
 
 - 클라이언트 콘솔(`~`)에서 `open 127.0.0.1:7777`로 접속한다.
 - 서버 로그에 `LogLyraAgones: LyraAgones subsystem initialized`가 보이면 서버 플러그인이 로드된 것이다.
 - 클라이언트 로그에 `LogLyraMatchmaking: LyraMatchmaking subsystem initialized`가 보이면 클라이언트 플러그인이 로드된 것이다.
 - 서버 로그에 `LogLyraMatchmaking`이, 클라이언트 로그에 `LogLyraAgones`가 **없어야** 정상이다.
+- 서버 로그에 `Join succeeded`가 보이면 접속된 것이다.
+- 처음 접속할 때 클라이언트가 Niagara 에셋을 불러오다 죽을 수 있다(`Assertion failed: OtherPin`, 엔진 코드). 한 번 겪었고, 다시 띄우니 접속됐다.
 
 ## 원칙
 
