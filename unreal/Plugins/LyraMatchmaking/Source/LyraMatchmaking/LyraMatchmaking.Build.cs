@@ -12,9 +12,16 @@ public class LyraMatchmaking : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"HTTP",
+			"UMG",
 		});
 
-		PrivateDependencyModuleNames.Add("Json");
+		PrivateDependencyModuleNames.AddRange(new[]
+		{
+			"EngineSettings",
+			"Json",
+			"Slate",
+			"SlateCore",
+		});
 
 		// M6에서 추가 예정:
 		//   "PacketHandler"                 - Quilkin 토큰을 붙이는 HandlerComponent

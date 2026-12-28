@@ -14,7 +14,6 @@
  *   취소: DELETE /v1/tickets/{id}
  *
  * 구현 예정:
- *  - (B-3) 메인 메뉴의 매칭 버튼
  *  - (M6) assignment.routingToken을 Quilkin 패킷 핸들러에 전달
  */
 UCLASS(Config = Game)
@@ -33,6 +32,17 @@ public:
 	/** 대기를 취소한다. 이미 서버 할당이 시작됐으면 취소되지 않고 매칭 결과를 따른다. 콘솔 명령: CancelMatchmaking */
 	void CancelMatchmaking();
 
+	bool IsMatchmaking() const { return bMatchmaking; }
+
+	/** 취소하려면 티켓 ID가 있어야 한다. 참가 요청의 응답을 받기 전에는 false다. */
+	bool CanCancel() const { return !TicketId.IsEmpty(); }
+
+	/** 플레이어에게 보여 줄 안내 문구. */
+	const FText& GetStatusMessage() const { return StatusMessage; }
+
+	/** 위의 세 값이 바뀌면 알린다. */
+	FSimpleMulticastDelegate OnChanged;
+
 private:
 	TSharedRef<IHttpRequest> MakeRequest(const TCHAR* Verb, const FString& Path) const;
 
@@ -44,7 +54,8 @@ private:
 
 	void HandleTicketCancelled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected, FString CancelledTicketId);
 
-	void StopMatchmaking();
+	void StopMatchmaking(const FText& Message);
+	void SetStatusMessage(const FText& Message);
 	void ConnectToServer(const FString& Address);
 
 	/** API 게이트웨이 주소. DefaultGame.ini에서 바꿀 수 있다. */
@@ -61,6 +72,8 @@ private:
 
 	/** 마지막으로 받은 티켓 상태. 바뀔 때만 로그를 남기려고 둔다. */
 	FString LastStatus;
+
+	FText StatusMessage;
 
 	FTimerHandle PollTimer;
 };

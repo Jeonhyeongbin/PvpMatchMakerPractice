@@ -15,6 +15,8 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(LyraMatchmakingSubsystem)
 
+#define LOCTEXT_NAMESPACE "LyraMatchmaking"
+
 namespace
 {
 	/** 조회가 하트비트다. 서버의 idleTimeout(30초)보다 충분히 짧게 둔다. */
@@ -98,7 +100,7 @@ void ULyraMatchmakingSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 void ULyraMatchmakingSubsystem::Deinitialize()
 {
-	StopMatchmaking();
+	StopMatchmaking(FText::GetEmpty());
 	UE_LOG(LogLyraMatchmaking, Log, TEXT("LyraMatchmaking subsystem deinitialized"));
 	Super::Deinitialize();
 }
@@ -111,6 +113,7 @@ void ULyraMatchmakingSubsystem::StartMatchmaking(const FString& GameMode)
 		return;
 	}
 	bMatchmaking = true;
+	SetStatusMessage(LOCTEXT("Joining", "매칭 요청 중..."));
 
 	const TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
 	Body->SetStringField(TEXT("playerId"), PlayerId);
@@ -141,7 +144,7 @@ void ULyraMatchmakingSubsystem::HandleTicketCreated(FHttpRequestPtr Request, FHt
 	{
 		// 요청이 서버에 도착했을 수도 있다. 다시 참가하면 409로 그 티켓을 이어받으므로 여기서 다시 보내지 않는다.
 		UE_LOG(LogLyraMatchmaking, Error, TEXT("Could not reach the gateway at %s"), *GatewayUrl);
-		StopMatchmaking();
+		StopMatchmaking(LOCTEXT("Unreachable", "매칭 서버에 연결할 수 없습니다"));
 		return;
 	}
 
@@ -163,11 +166,12 @@ void ULyraMatchmakingSubsystem::HandleTicketCreated(FHttpRequestPtr Request, FHt
 	if (TicketId.IsEmpty())
 	{
 		UE_LOG(LogLyraMatchmaking, Error, TEXT("Could not join the queue: HTTP %d %s"), Code, *Response->GetContentAsString());
-		StopMatchmaking();
+		StopMatchmaking(LOCTEXT("JoinFailed", "매칭을 시작하지 못했습니다"));
 		return;
 	}
 
 	UE_LOG(LogLyraMatchmaking, Log, TEXT("Ticket %s%s"), *TicketId, Code == EHttpResponseCodes::Conflict ? TEXT(" (already queued, resuming)") : TEXT(""));
+	SetStatusMessage(LOCTEXT("Searching", "상대를 찾는 중..."));
 	SchedulePoll();
 }
 
@@ -197,7 +201,7 @@ void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHtt
 	if (Code == EHttpResponseCodes::NotFound)
 	{
 		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Ticket %s no longer exists"), *TicketId);
-		StopMatchmaking();
+		StopMatchmaking(LOCTEXT("NoMatch", "상대를 찾지 못했습니다"));
 		return;
 	}
 	if (Code != EHttpResponseCodes::Ok)
@@ -240,14 +244,20 @@ void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHtt
 		return;
 	}
 
-	StopMatchmaking();
 	if (Status == TEXT("TICKET_STATUS_MATCHED"))
 	{
+		StopMatchmaking(LOCTEXT("Connecting", "서버에 접속하는 중..."));
 		ConnectToServer(FString::Printf(TEXT("%s:%d"), *Host, Port));
+	}
+	else if (Status == TEXT("TICKET_STATUS_CANCELLED"))
+	{
+		// 취소 요청의 응답보다 조회가 먼저 취소를 알아챈 경우다.
+		StopMatchmaking(LOCTEXT("Cancelled", "취소했습니다"));
 	}
 	else
 	{
 		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Matchmaking ended without a match: %s %s"), *Status, *FailureReason);
+		StopMatchmaking(LOCTEXT("NoMatch", "상대를 찾지 못했습니다"));
 	}
 }
 
@@ -278,7 +288,7 @@ void ULyraMatchmakingSubsystem::HandleTicketCancelled(FHttpRequestPtr Request, F
 	if (Code == EHttpResponseCodes::Ok || Code == EHttpResponseCodes::NotFound)
 	{
 		UE_LOG(LogLyraMatchmaking, Log, TEXT("Ticket %s cancelled"), *TicketId);
-		StopMatchmaking();
+		StopMatchmaking(LOCTEXT("Cancelled", "취소했습니다"));
 	}
 	else if (Code == EHttpResponseCodes::BadRequest)
 	{
@@ -302,10 +312,19 @@ void ULyraMatchmakingSubsystem::ConnectToServer(const FString& Address)
 	PlayerController->ClientTravel(Address, TRAVEL_Absolute);
 }
 
-void ULyraMatchmakingSubsystem::StopMatchmaking()
+void ULyraMatchmakingSubsystem::StopMatchmaking(const FText& Message)
 {
 	GetGameInstance()->GetTimerManager().ClearTimer(PollTimer);
 	bMatchmaking = false;
 	TicketId.Empty();
 	LastStatus.Empty();
+	SetStatusMessage(Message);
 }
+
+void ULyraMatchmakingSubsystem::SetStatusMessage(const FText& Message)
+{
+	StatusMessage = Message;
+	OnChanged.Broadcast();
+}
+
+#undef LOCTEXT_NAMESPACE
