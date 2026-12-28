@@ -34,7 +34,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 |---|---|
 | A. Windows 에디터 서버로 접속 ✅ | 클라이언트가 `open 127.0.0.1:7777`로 접속, 두 플러그인 로그 확인 |
 | A-Linux. Linux 서버 패키징과 Docker 실행 | 컨테이너 서버에 Windows 클라이언트 접속 |
-| B. 클라이언트 매칭 플러그인 | 콘솔 명령 `Matchmake elimination`으로 티켓 생성, 폴링, 자동 접속. 재시도와 취소 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다 |
+| B. 클라이언트 매칭 플러그인 ✅ | 메인 메뉴의 버튼(또는 콘솔 명령 `Matchmake elimination`)으로 티켓 생성, 폴링, 자동 접속, 취소. 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다 |
 | C. 데디서버 Agones 연동 | 로컬 SDK 서버로 Ready, Health, Shutdown 확인. 허용 목록에 없는 플레이어 접속 거부. 할당 뒤 일정 시간 안에 아무도 접속하지 않으면 스스로 Shutdown (매치메이커가 할당 시간 초과로 포기한 서버가 남지 않게) |
 
 ### M2. API 계층: Protobuf 계약, gRPC, 게이트웨이
@@ -45,7 +45,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | 매치메이커를 Go gRPC 서비스로 재작성 | `grpc-go`로 구현. 티켓 상태 전이, 큐 규칙, 할당 실패 처리는 v0 설계를 그대로 옮기고, 테스트 32개를 테이블 테스트로 이전. Agones 할당은 `client-go`. 헬스 체크는 gRPC Health Checking Protocol |
 | Go API 게이트웨이 | `grpc-gateway`로 HTTP/JSON 라우트 생성, OpenAPI 문서와 Swagger UI 제공, 요청 ID 전파 ✅. 플레이어 JWT 검증은 개발용 인증과 함께 |
 | 개발용 인증 | 게이트웨이가 검증할 플레이어 토큰 발급(개발용 로그인). 매칭 API는 토큰의 플레이어 ID만 신뢰. 티켓 ID는 om-core가 만든 값(밀리초 시각-순번)이라 짐작할 수 있으므로, `GetTicket`·`CancelTicket`은 티켓 주인만 부를 수 있게 막는다 |
-| UE 클라이언트 전환 | 매칭 플러그인이 게이트웨이의 HTTP/JSON API를 호출 |
+| UE 클라이언트 전환 ✅ | 매칭 플러그인이 게이트웨이의 HTTP/JSON API를 호출 |
 
 저장소 루트에 Go 모듈 하나를 두고 `services/`, `gateway/`, `proto/`로 나눈다. (계약, Go 매치메이커, `gateway/`는 완료, C# `matchmaker/`는 제거)
 

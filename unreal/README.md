@@ -27,7 +27,7 @@ unreal/
 | 플러그인 | 상태 |
 |---|---|
 | `LyraAgones` | 뼈대만 있음. 서버 시작 시 로그 한 줄 출력 |
-| `LyraMatchmaking` | 뼈대만 있음. 클라이언트 시작 시 로그 한 줄 출력 |
+| `LyraMatchmaking` | 메인 메뉴의 버튼이나 콘솔 명령으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
 | `ThirdParty/Agones` | 아직 없음. C단계에서 추가 |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
 
@@ -69,6 +69,29 @@ UnrealEditor.exe "C:\경로\Lyra\LyraStarterGame.uproject" -game -log -windowed 
 - 서버 로그에 `LogLyraMatchmaking`이, 클라이언트 로그에 `LogLyraAgones`가 **없어야** 정상이다.
 - 서버 로그에 `Join succeeded`가 보이면 접속된 것이다.
 - 처음 접속할 때 클라이언트가 Niagara 에셋을 불러오다 죽을 수 있다(`Assertion failed: OtherPin`, 엔진 코드). 한 번 겪었고, 다시 띄우니 접속됐다.
+
+## 매칭 확인 (B단계)
+
+1. Redis, om-core, 매치메이커([실행 방법](../services/matchmaker/README.md#실행))와 게이트웨이(`go run ./gateway/cmd/gateway`)를 띄운다.
+2. 위 명령으로 데디서버를 7777에 띄운다. 매치메이커의 기본 설정은 가짜 할당기라 항상 `127.0.0.1:7777`을 배정한다.
+3. 클라이언트를 두 개 띄우고, 메인 메뉴 오른쪽의 **매칭 시작**을 각각 누른다. `elimination`은 2명부터 매칭되고, 8명이 모이지 않으면 20초를 기다렸다가 시작한다.
+4. 두 클라이언트가 같은 서버로 접속하고, 서버 로그에 `Join succeeded`가 두 번 보이면 된다.
+
+| 콘솔 명령 | 하는 일 |
+|---|---|
+| `Matchmake elimination` | 매칭 시작 버튼과 같다. 다른 게임 모드도 넣을 수 있다 |
+| `CancelMatchmaking` | 취소 버튼과 같다 |
+
+게이트웨이 주소는 기본이 `http://127.0.0.1:8080`이고, Lyra의 `Config/DefaultGame.ini`에서 바꾼다.
+
+```ini
+[/Script/LyraMatchmaking.LyraMatchmakingSubsystem]
+GatewayUrl=http://127.0.0.1:8080
+```
+
+- 버튼의 모양은 플러그인의 위젯 블루프린트 `W_Matchmaking`이, 동작은 C++ 부모 클래스 `ULyraMatchmakingWidget`이 맡는다. 버튼으로 참가할 게임 모드는 위젯의 `GameMode` 값이다.
+- Lyra 에셋은 고치지 않는다. 게임의 기본 맵이 시작될 때 플러그인이 위젯을 띄운다.
+- 위젯은 코드에서 경로로만 참조한다. 클라이언트를 패키징할 때는 이 플러그인의 콘텐츠(`/LyraMatchmaking`)를 항상 쿠킹하도록 설정해야 한다.
 
 ## 원칙
 

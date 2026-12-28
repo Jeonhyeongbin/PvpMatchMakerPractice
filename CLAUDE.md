@@ -104,7 +104,7 @@ buf lint && buf generate
 
 - M0 완료. C# v0는 `v0-csharp` 태그에만 남아 있다.
 - M2 진행 중: proto 계약, Go 매치메이커, API 게이트웨이 완료. 개발용 인증(JWT)이 남았다.
-- M1(UE 연동) 진행 중: 엔진 5.8.4 소스 빌드와 A(에디터 서버로 접속) 완료. 두 플러그인을 정션으로 Lyra에 연결해 빌드했고, 서버에는 `LyraAgones`만, 클라이언트에는 `LyraMatchmaking`만 로드되는 것을 확인했다. 다음은 B(클라이언트 매칭 플러그인).
+- M1(UE 연동) 진행 중: 엔진 5.8.4 소스 빌드와 A(에디터 서버로 접속) 완료. 두 플러그인을 정션으로 Lyra에 연결해 빌드했고, 서버에는 `LyraAgones`만, 클라이언트에는 `LyraMatchmaking`만 로드되는 것을 확인했다. B(클라이언트 매칭 플러그인)도 완료: `ULyraMatchmakingSubsystem`이 게이트웨이의 HTTP/JSON으로 티켓을 만들고 2초마다 조회해, `MATCHED`면 `ClientTravel`로 접속한다. 메인 메뉴의 버튼(위젯 블루프린트 `W_Matchmaking`, C++ 부모 `ULyraMatchmakingWidget`)과 콘솔 명령(`Matchmake <모드>`, `CancelMatchmaking`)이 같은 함수를 부른다. 요청은 자동으로 다시 보내지 않는다(플레이어가 다시 누르면 409로 기존 티켓을 이어받는다). 조회·취소 응답은 요청할 때의 티켓 ID를 묶어 두고 지금 티켓과 다르면 무시한다. 위젯은 Lyra 메뉴보다 아래층에 둔다(`AddToPlayerScreen`, `AddToViewport`는 항상 위에 그려져 설정 화면을 가린다). 클라이언트 두 개가 한 매치로 같은 에디터 데디서버에 들어가는 것까지 확인했다. 남은 것은 A-Linux(Linux 서버 패키징)와 C(데디서버 Agones 연동).
 - Open Match 2 도입 0, 1, 2단계 완료: 게임 모드 설정을 `GameModes`로, 매칭 규칙을 순수 함수 `FIFOMatch`로 분리했다(이때 만든 `Pool` 인터페이스는 Redis 이전에서 없앴다). 2단계는 om-core를 소스에서 빌드해 memory 모드로 띄우고 일회용 데모로 동작만 확인했다(Docker 불필요, 저장소 코드 변경 없음). om-core에는 대기 티켓을 읽는 API가 없어 매치메이커 연결은 MMF 분리와 함께 3단계에서 한다. 확인한 동작은 로드맵의 "Open Match 2 도입" 절에 있다.
 - 하트비트 만료 추가: `GetTicket` 조회가 하트비트다. `idleTimeout`(기본 30s) 동안 조회가 없는 대기 티켓은 매치에 나왔을 때 할당하지 않고 `Expired`로 정리한다(3c부터). 인증이 생기면 티켓 주인의 조회만 하트비트로 셀지 정한다.
 - 할당 호출에 `allocationTimeout`(기본 10s)을 걸었다. 할당에 성공하지 못하면 이유(빈 서버 없음, 오류, 시간 초과)와 상관없이 대기열의 원래 자리로 돌려보내고 `noCapacityBackoff`만큼 쉰다. 실패가 계속되면 `queueTimeout`이 지나 om-core가 티켓을 지우고, 조회할 때 `EXPIRED`가 된다. 오류 횟수(`maxAllocationErrors`)는 없앴다. 할당기 안의 재시도와 회로 차단기는 만들지 않기로 했다(이유는 로드맵의 M3). 할당 실패로 `FAILED`가 되는 경로는 없다.

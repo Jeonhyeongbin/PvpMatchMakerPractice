@@ -39,7 +39,7 @@ go run ./gateway/cmd/gateway
 | `GET /healthz` | 게이트웨이 프로세스가 살아 있으면 `200` (livenessProbe용) |
 | `GET /readyz` | 매치메이커의 gRPC 헬스 체크까지 통과하면 `200`, 아니면 `503` (readinessProbe용) |
 
-호출 순서와 재시도 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다.
+호출 순서와 오류 처리 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다.
 
 ## 호출 예시
 
