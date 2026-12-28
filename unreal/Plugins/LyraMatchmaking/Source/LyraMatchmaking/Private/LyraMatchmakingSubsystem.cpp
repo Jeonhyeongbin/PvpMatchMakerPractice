@@ -3,6 +3,7 @@
 #include "Dom/JsonObject.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpResponse.h"
@@ -51,18 +52,34 @@ namespace
 		return ExistingTicketId;
 	}
 
+	ULyraMatchmakingSubsystem* FindSubsystem(const UWorld* World)
+	{
+		return World ? UGameInstance::GetSubsystem<ULyraMatchmakingSubsystem>(World->GetGameInstance()) : nullptr;
+	}
+
 	FAutoConsoleCommandWithWorldAndArgs MatchmakeCommand(
 		TEXT("Matchmake"),
 		TEXT("Joins the matchmaking queue. Usage: Matchmake <gameMode>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
-			ULyraMatchmakingSubsystem* Subsystem = World ? UGameInstance::GetSubsystem<ULyraMatchmakingSubsystem>(World->GetGameInstance()) : nullptr;
+			ULyraMatchmakingSubsystem* Subsystem = FindSubsystem(World);
 			if (!Subsystem || Args.Num() != 1)
 			{
 				UE_LOG(LogLyraMatchmaking, Warning, TEXT("Usage: Matchmake <gameMode> (game client only)"));
 				return;
 			}
 			Subsystem->StartMatchmaking(Args[0]);
+		}));
+
+	FAutoConsoleCommandWithWorld CancelMatchmakingCommand(
+		TEXT("CancelMatchmaking"),
+		TEXT("Leaves the matchmaking queue."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			if (ULyraMatchmakingSubsystem* Subsystem = FindSubsystem(World))
+			{
+				Subsystem->CancelMatchmaking();
+			}
 		}));
 }
 
@@ -164,12 +181,18 @@ void ULyraMatchmakingSubsystem::SchedulePoll()
 void ULyraMatchmakingSubsystem::PollTicket()
 {
 	const TSharedRef<IHttpRequest> Request = MakeRequest(TEXT("GET"), TEXT("/v1/tickets/") + TicketId);
-	Request->OnProcessRequestComplete().BindUObject(this, &ThisClass::HandleTicketPolled);
+	Request->OnProcessRequestComplete().BindUObject(this, &ThisClass::HandleTicketPolled, TicketId);
 	Request->ProcessRequest();
 }
 
-void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected)
+void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected, FString PolledTicketId)
 {
+	if (PolledTicketId != TicketId)
+	{
+		// 취소한 뒤에 늦게 도착한 응답이다. 처리하면 끝난 폴링이 다시 살아난다.
+		return;
+	}
+
 	const int32 Code = bConnected && Response.IsValid() ? Response->GetResponseCode() : 0;
 	if (Code == EHttpResponseCodes::NotFound)
 	{
@@ -217,15 +240,66 @@ void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHtt
 		return;
 	}
 
+	StopMatchmaking();
 	if (Status == TEXT("TICKET_STATUS_MATCHED"))
 	{
-		UE_LOG(LogLyraMatchmaking, Log, TEXT("Matched: %s:%d"), *Host, Port);
+		ConnectToServer(FString::Printf(TEXT("%s:%d"), *Host, Port));
 	}
 	else
 	{
 		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Matchmaking ended without a match: %s %s"), *Status, *FailureReason);
 	}
-	StopMatchmaking();
+}
+
+void ULyraMatchmakingSubsystem::CancelMatchmaking()
+{
+	if (TicketId.IsEmpty())
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("%s"), bMatchmaking ? TEXT("Ticket is still being created, try again") : TEXT("Not matchmaking"));
+		return;
+	}
+
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("Cancelling ticket %s"), *TicketId);
+	const TSharedRef<IHttpRequest> Request = MakeRequest(TEXT("DELETE"), TEXT("/v1/tickets/") + TicketId);
+	Request->OnProcessRequestComplete().BindUObject(this, &ThisClass::HandleTicketCancelled, TicketId);
+	Request->ProcessRequest();
+}
+
+void ULyraMatchmakingSubsystem::HandleTicketCancelled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected, FString CancelledTicketId)
+{
+	if (CancelledTicketId != TicketId)
+	{
+		// 그사이 폴링이 먼저 결과를 받아 끝났다.
+		return;
+	}
+
+	// 폴링은 취소 요청 중에도 계속 돈다. 취소되지 않으면 그대로 두어 매칭 결과를 따른다.
+	const int32 Code = bConnected && Response.IsValid() ? Response->GetResponseCode() : 0;
+	if (Code == EHttpResponseCodes::Ok || Code == EHttpResponseCodes::NotFound)
+	{
+		UE_LOG(LogLyraMatchmaking, Log, TEXT("Ticket %s cancelled"), *TicketId);
+		StopMatchmaking();
+	}
+	else if (Code == EHttpResponseCodes::BadRequest)
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Too late to cancel ticket %s, a server is being allocated"), *TicketId);
+	}
+	else
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Cancelling ticket %s failed (HTTP %d), still in the queue"), *TicketId, Code);
+	}
+}
+
+void ULyraMatchmakingSubsystem::ConnectToServer(const FString& Address)
+{
+	APlayerController* PlayerController = GetGameInstance()->GetFirstLocalPlayerController();
+	if (!PlayerController)
+	{
+		UE_LOG(LogLyraMatchmaking, Error, TEXT("Matched with %s but there is no local player to connect"), *Address);
+		return;
+	}
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("Matched, connecting to %s"), *Address);
+	PlayerController->ClientTravel(Address, TRAVEL_Absolute);
 }
 
 void ULyraMatchmakingSubsystem::StopMatchmaking()

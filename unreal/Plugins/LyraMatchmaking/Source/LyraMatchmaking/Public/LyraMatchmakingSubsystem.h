@@ -10,10 +10,10 @@
  * 클라이언트에서만 생성되는 매치메이킹 서브시스템.
  *
  * API 게이트웨이의 HTTP/JSON을 부른다. 순서와 규칙은 services/matchmaker/README.md의 "클라이언트 연동 흐름"을 따른다.
- *   POST /v1/tickets → 2초마다 GET /v1/tickets/{id} → MATCHED면 접속 주소를 받는다
+ *   POST /v1/tickets → 2초마다 GET /v1/tickets/{id} → MATCHED면 ClientTravel(host:port)
+ *   취소: DELETE /v1/tickets/{id}
  *
  * 구현 예정:
- *  - (B-2) MATCHED면 ClientTravel(host:port), 취소(콘솔 명령 "CancelMatchmaking")
  *  - (B-3) 메인 메뉴의 매칭 버튼
  *  - (M6) assignment.routingToken을 Quilkin 패킷 핸들러에 전달
  */
@@ -27,8 +27,11 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
-	/** 대기열에 참가하고 결과가 나올 때까지 폴링한다. 콘솔 명령: Matchmake <gameMode> */
+	/** 대기열에 참가하고 결과가 나올 때까지 폴링한다. 매칭되면 그 서버로 접속한다. 콘솔 명령: Matchmake <gameMode> */
 	void StartMatchmaking(const FString& GameMode);
+
+	/** 대기를 취소한다. 이미 서버 할당이 시작됐으면 취소되지 않고 매칭 결과를 따른다. 콘솔 명령: CancelMatchmaking */
+	void CancelMatchmaking();
 
 private:
 	TSharedRef<IHttpRequest> MakeRequest(const TCHAR* Verb, const FString& Path) const;
@@ -37,9 +40,12 @@ private:
 
 	void SchedulePoll();
 	void PollTicket();
-	void HandleTicketPolled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected);
+	void HandleTicketPolled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected, FString PolledTicketId);
+
+	void HandleTicketCancelled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected, FString CancelledTicketId);
 
 	void StopMatchmaking();
+	void ConnectToServer(const FString& Address);
 
 	/** API 게이트웨이 주소. DefaultGame.ini에서 바꿀 수 있다. */
 	UPROPERTY(Config)
