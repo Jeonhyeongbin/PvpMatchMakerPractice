@@ -11,11 +11,12 @@ public class LyraMatchmaking : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Engine",
+			"HTTP",
 		});
 
-		// B단계에서 추가 예정:
-		//   "HTTP", "Json", "JsonUtilities" - 매치메이커 REST 호출
-		// E단계에서 추가 예정:
+		PrivateDependencyModuleNames.Add("Json");
+
+		// M6에서 추가 예정:
 		//   "PacketHandler"                 - Quilkin 토큰을 붙이는 HandlerComponent
 	}
 }

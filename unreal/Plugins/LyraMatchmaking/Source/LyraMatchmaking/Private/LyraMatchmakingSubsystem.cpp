@@ -1,8 +1,70 @@
 #include "LyraMatchmakingSubsystem.h"
 
+#include "Dom/JsonObject.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpResponse.h"
 #include "LyraMatchmakingLog.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "TimerManager.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(LyraMatchmakingSubsystem)
+
+namespace
+{
+	/** 조회가 하트비트다. 서버의 idleTimeout(30초)보다 충분히 짧게 둔다. */
+	constexpr float PollIntervalSeconds = 2.0f;
+
+	constexpr float RequestTimeoutSeconds = 10.0f;
+
+	/** 응답 본문을 JSON으로 읽는다. JSON이 아니면 빈 객체를 돌려주므로 호출하는 쪽은 null을 검사하지 않아도 된다. */
+	TSharedRef<FJsonObject> ParseBody(const FHttpResponsePtr& Response)
+	{
+		TSharedPtr<FJsonObject> Body;
+		FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Body);
+		return Body.IsValid() ? Body.ToSharedRef() : MakeShared<FJsonObject>();
+	}
+
+	/** 409 응답의 google.rpc.ErrorInfo에서 이미 있는 티켓의 ID를 꺼낸다. 없으면 빈 문자열. */
+	FString FindExistingTicketId(const FJsonObject& ErrorBody)
+	{
+		FString ExistingTicketId;
+		const TArray<TSharedPtr<FJsonValue>>* Details = nullptr;
+		if (ErrorBody.TryGetArrayField(TEXT("details"), Details))
+		{
+			for (const TSharedPtr<FJsonValue>& Detail : *Details)
+			{
+				const TSharedPtr<FJsonObject>* DetailObject = nullptr;
+				const TSharedPtr<FJsonObject>* Metadata = nullptr;
+				if (Detail->TryGetObject(DetailObject)
+					&& (*DetailObject)->TryGetObjectField(TEXT("metadata"), Metadata)
+					&& (*Metadata)->TryGetStringField(TEXT("existing_ticket_id"), ExistingTicketId))
+				{
+					break;
+				}
+			}
+		}
+		return ExistingTicketId;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs MatchmakeCommand(
+		TEXT("Matchmake"),
+		TEXT("Joins the matchmaking queue. Usage: Matchmake <gameMode>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ULyraMatchmakingSubsystem* Subsystem = World ? UGameInstance::GetSubsystem<ULyraMatchmakingSubsystem>(World->GetGameInstance()) : nullptr;
+			if (!Subsystem || Args.Num() != 1)
+			{
+				UE_LOG(LogLyraMatchmaking, Warning, TEXT("Usage: Matchmake <gameMode> (game client only)"));
+				return;
+			}
+			Subsystem->StartMatchmaking(Args[0]);
+		}));
+}
 
 bool ULyraMatchmakingSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
@@ -13,11 +75,163 @@ bool ULyraMatchmakingSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 void ULyraMatchmakingSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-	UE_LOG(LogLyraMatchmaking, Log, TEXT("LyraMatchmaking subsystem initialized (matchmaking not implemented yet)"));
+	PlayerId = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphensLower);
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("LyraMatchmaking subsystem initialized (gateway %s, player %s)"), *GatewayUrl, *PlayerId);
 }
 
 void ULyraMatchmakingSubsystem::Deinitialize()
 {
+	StopMatchmaking();
 	UE_LOG(LogLyraMatchmaking, Log, TEXT("LyraMatchmaking subsystem deinitialized"));
 	Super::Deinitialize();
+}
+
+void ULyraMatchmakingSubsystem::StartMatchmaking(const FString& GameMode)
+{
+	if (bMatchmaking)
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Already matchmaking (ticket '%s')"), *TicketId);
+		return;
+	}
+	bMatchmaking = true;
+
+	const TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+	Body->SetStringField(TEXT("playerId"), PlayerId);
+	Body->SetStringField(TEXT("gameMode"), GameMode);
+	FString Content;
+	FJsonSerializer::Serialize(Body, TJsonWriterFactory<>::Create(&Content));
+
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("Joining queue: %s"), *GameMode);
+	const TSharedRef<IHttpRequest> Request = MakeRequest(TEXT("POST"), TEXT("/v1/tickets"));
+	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
+	Request->SetContentAsString(Content);
+	Request->OnProcessRequestComplete().BindUObject(this, &ThisClass::HandleTicketCreated);
+	Request->ProcessRequest();
+}
+
+TSharedRef<IHttpRequest> ULyraMatchmakingSubsystem::MakeRequest(const TCHAR* Verb, const FString& Path) const
+{
+	const TSharedRef<IHttpRequest> Request = FHttpModule::Get().CreateRequest();
+	Request->SetVerb(Verb);
+	Request->SetURL(GatewayUrl + Path);
+	Request->SetTimeout(RequestTimeoutSeconds);
+	return Request;
+}
+
+void ULyraMatchmakingSubsystem::HandleTicketCreated(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected)
+{
+	if (!bConnected || !Response.IsValid())
+	{
+		// 요청이 서버에 도착했을 수도 있다. 다시 참가하면 409로 그 티켓을 이어받으므로 여기서 다시 보내지 않는다.
+		UE_LOG(LogLyraMatchmaking, Error, TEXT("Could not reach the gateway at %s"), *GatewayUrl);
+		StopMatchmaking();
+		return;
+	}
+
+	const TSharedRef<FJsonObject> Body = ParseBody(Response);
+	const int32 Code = Response->GetResponseCode();
+	if (Code == EHttpResponseCodes::Ok)
+	{
+		const TSharedPtr<FJsonObject>* Ticket = nullptr;
+		if (Body->TryGetObjectField(TEXT("ticket"), Ticket))
+		{
+			(*Ticket)->TryGetStringField(TEXT("ticketId"), TicketId);
+		}
+	}
+	else if (Code == EHttpResponseCodes::Conflict)
+	{
+		TicketId = FindExistingTicketId(*Body);
+	}
+
+	if (TicketId.IsEmpty())
+	{
+		UE_LOG(LogLyraMatchmaking, Error, TEXT("Could not join the queue: HTTP %d %s"), Code, *Response->GetContentAsString());
+		StopMatchmaking();
+		return;
+	}
+
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("Ticket %s%s"), *TicketId, Code == EHttpResponseCodes::Conflict ? TEXT(" (already queued, resuming)") : TEXT(""));
+	SchedulePoll();
+}
+
+void ULyraMatchmakingSubsystem::SchedulePoll()
+{
+	// 응답을 받은 뒤에 다음 조회를 건다. 반복 타이머로 두면 응답이 느릴 때 요청이 겹친다.
+	// 게임 인스턴스의 타이머라 맵을 옮겨도 끊기지 않는다.
+	GetGameInstance()->GetTimerManager().SetTimer(PollTimer, this, &ThisClass::PollTicket, PollIntervalSeconds, false);
+}
+
+void ULyraMatchmakingSubsystem::PollTicket()
+{
+	const TSharedRef<IHttpRequest> Request = MakeRequest(TEXT("GET"), TEXT("/v1/tickets/") + TicketId);
+	Request->OnProcessRequestComplete().BindUObject(this, &ThisClass::HandleTicketPolled);
+	Request->ProcessRequest();
+}
+
+void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected)
+{
+	const int32 Code = bConnected && Response.IsValid() ? Response->GetResponseCode() : 0;
+	if (Code == EHttpResponseCodes::NotFound)
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Ticket %s no longer exists"), *TicketId);
+		StopMatchmaking();
+		return;
+	}
+	if (Code != EHttpResponseCodes::Ok)
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Polling ticket %s failed (HTTP %d), will retry"), *TicketId, Code);
+		SchedulePoll();
+		return;
+	}
+
+	FString Status;
+	FString FailureReason;
+	FString Host;
+	int32 Port = 0;
+	const TSharedRef<FJsonObject> Body = ParseBody(Response);
+	const TSharedPtr<FJsonObject>* Ticket = nullptr;
+	if (Body->TryGetObjectField(TEXT("ticket"), Ticket))
+	{
+		(*Ticket)->TryGetStringField(TEXT("status"), Status);
+		(*Ticket)->TryGetStringField(TEXT("failureReason"), FailureReason);
+
+		// 매칭되기 전에는 assignment가 null이다.
+		const TSharedPtr<FJsonObject>* Assignment = nullptr;
+		if ((*Ticket)->TryGetObjectField(TEXT("assignment"), Assignment))
+		{
+			(*Assignment)->TryGetStringField(TEXT("host"), Host);
+			(*Assignment)->TryGetNumberField(TEXT("port"), Port);
+		}
+	}
+
+	if (Status != LastStatus)
+	{
+		UE_LOG(LogLyraMatchmaking, Log, TEXT("Ticket %s: %s"), *TicketId, *Status);
+		LastStatus = Status;
+	}
+
+	// 빈 서버가 없으면 ALLOCATING에서 QUEUED로 돌아올 수 있다. 둘 다 계속 기다린다.
+	if (Status == TEXT("TICKET_STATUS_QUEUED") || Status == TEXT("TICKET_STATUS_ALLOCATING"))
+	{
+		SchedulePoll();
+		return;
+	}
+
+	if (Status == TEXT("TICKET_STATUS_MATCHED"))
+	{
+		UE_LOG(LogLyraMatchmaking, Log, TEXT("Matched: %s:%d"), *Host, Port);
+	}
+	else
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Matchmaking ended without a match: %s %s"), *Status, *FailureReason);
+	}
+	StopMatchmaking();
+}
+
+void ULyraMatchmakingSubsystem::StopMatchmaking()
+{
+	GetGameInstance()->GetTimerManager().ClearTimer(PollTimer);
+	bMatchmaking = false;
+	TicketId.Empty();
+	LastStatus.Empty();
 }

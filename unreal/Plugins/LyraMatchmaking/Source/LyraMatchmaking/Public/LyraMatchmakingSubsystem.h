@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Engine/TimerHandle.h"
+#include "Interfaces/IHttpRequest.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 
 #include "LyraMatchmakingSubsystem.generated.h"
@@ -7,12 +9,15 @@
 /**
  * 클라이언트에서만 생성되는 매치메이킹 서브시스템.
  *
+ * API 게이트웨이의 HTTP/JSON을 부른다. 순서와 규칙은 services/matchmaker/README.md의 "클라이언트 연동 흐름"을 따른다.
+ *   POST /v1/tickets → 2초마다 GET /v1/tickets/{id} → MATCHED면 접속 주소를 받는다
+ *
  * 구현 예정:
- *  - (B단계) POST /v1/tickets → GET /v1/tickets/{id} 폴링 → Matched 시 ClientTravel(host:port)
- *  - (B단계) 콘솔 명령 "Matchmake <gameMode>" / "CancelMatchmaking"
- *  - (E단계) assignment.routingToken을 Quilkin 패킷 핸들러에 전달
+ *  - (B-2) MATCHED면 ClientTravel(host:port), 취소(콘솔 명령 "CancelMatchmaking")
+ *  - (B-3) 메인 메뉴의 매칭 버튼
+ *  - (M6) assignment.routingToken을 Quilkin 패킷 핸들러에 전달
  */
-UCLASS()
+UCLASS(Config = Game)
 class LYRAMATCHMAKING_API ULyraMatchmakingSubsystem : public UGameInstanceSubsystem
 {
 	GENERATED_BODY()
@@ -21,4 +26,35 @@ public:
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
+
+	/** 대기열에 참가하고 결과가 나올 때까지 폴링한다. 콘솔 명령: Matchmake <gameMode> */
+	void StartMatchmaking(const FString& GameMode);
+
+private:
+	TSharedRef<IHttpRequest> MakeRequest(const TCHAR* Verb, const FString& Path) const;
+
+	void HandleTicketCreated(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected);
+
+	void SchedulePoll();
+	void PollTicket();
+	void HandleTicketPolled(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected);
+
+	void StopMatchmaking();
+
+	/** API 게이트웨이 주소. DefaultGame.ini에서 바꿀 수 있다. */
+	UPROPERTY(Config)
+	FString GatewayUrl = TEXT("http://127.0.0.1:8080");
+
+	/** 로그인이 생기기 전까지는 실행할 때마다 새로 만든다. 한 PC에서 클라이언트를 여러 개 띄워도 겹치지 않는다. */
+	FString PlayerId;
+
+	/** 참가 요청을 보낸 때부터 끝난 상태가 될 때까지 true. */
+	bool bMatchmaking = false;
+
+	FString TicketId;
+
+	/** 마지막으로 받은 티켓 상태. 바뀔 때만 로그를 남기려고 둔다. */
+	FString LastStatus;
+
+	FTimerHandle PollTimer;
 };
