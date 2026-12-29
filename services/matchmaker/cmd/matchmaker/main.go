@@ -210,5 +210,5 @@ func newRouter(cfg config.RoutingConfig) routing.Router {
 			TokenAnnotation: q.TokenAnnotation,
 		}
 	}
-	return routing.Direct{}
+	return routing.Direct{PublicHost: cfg.Direct.PublicHost}
 }

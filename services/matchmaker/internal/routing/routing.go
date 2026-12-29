@@ -30,12 +30,20 @@ type Router interface {
 }
 
 // Direct는 클라이언트가 GameServer의 노드 IP:포트로 바로 접속하게 한다.
-type Direct struct{}
+type Direct struct {
+	// 비어 있지 않으면 노드 IP 대신 이 주소를 준다. 포트는 GameServer의 것을 그대로 쓴다.
+	// 노드 IP가 클라이언트에서 닿지 않는 로컬 minikube에서, PC에 열어 둔 주소(127.0.0.1)를 줄 때 쓴다.
+	PublicHost string
+}
 
 func (Direct) Prepare([]string) Match { return Match{} }
 
-func (Direct) Endpoint(gs allocation.GameServer, _ string, _ Match) Endpoint {
-	return Endpoint{Host: gs.Address, Port: gs.Port}
+func (d Direct) Endpoint(gs allocation.GameServer, _ string, _ Match) Endpoint {
+	host := gs.Address
+	if d.PublicHost != "" {
+		host = d.PublicHost
+	}
+	return Endpoint{Host: host, Port: gs.Port}
 }
 
 // Quilkin은 플레이어마다 고유 토큰을 만들어 GameServer 어노테이션(quilkin.dev/tokens)에 등록한다.

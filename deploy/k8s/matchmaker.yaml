@@ -80,8 +80,12 @@ data:
       mode: agones
       namespace: default
       portName: default
+    # minikube의 노드 IP는 PC의 클라이언트에서 닿지 않는다. 그래서 minikube를 만들 때 PC에 열어 둔
+    # 게임 포트로 접속하도록 127.0.0.1을 준다(deploy/README.md). 노드 IP로 바로 접속되는 환경에서는 비운다.
     routing:
       mode: direct
+      direct:
+        publicHost: 127.0.0.1
 ---
 apiVersion: apps/v1
 kind: Deployment

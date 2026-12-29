@@ -56,6 +56,8 @@ allocation:
 
 routing:
   mode: direct # direct | quilkin
+  direct:
+    publicHost: "" # 비어 있으면 게임 서버의 노드 IP를 그대로 준다
   quilkin:
     publicHost: ""
     publicPort: 7777

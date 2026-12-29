@@ -99,7 +99,13 @@ const (
 
 type RoutingConfig struct {
 	Mode    RoutingMode   `json:"mode"`
+	Direct  DirectConfig  `json:"direct"`
 	Quilkin QuilkinConfig `json:"quilkin"`
+}
+
+// DirectConfig의 PublicHost가 비어 있으면 게임 서버의 노드 IP를 그대로 준다.
+type DirectConfig struct {
+	PublicHost string `json:"publicHost"`
 }
 
 type QuilkinConfig struct {

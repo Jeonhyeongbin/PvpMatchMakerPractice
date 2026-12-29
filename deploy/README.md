@@ -16,6 +16,30 @@ Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은
 
 ## minikube에 올리기
 
+### 1. 게임 포트를 연 minikube 만들기
+
+Docker 드라이버를 쓰는 minikube의 노드 IP(`192.168.49.2`)는 Windows에서 닿지 않고, `kubectl port-forward`는 UDP를 지원하지 않는다. 그래서 게임 서버가 쓸 UDP 포트를 PC의 `127.0.0.1`에 연다. 포트는 minikube를 **만들 때만** 정할 수 있어서, 이미 있으면 `minikube delete`로 지우고 다시 만든다.
+
+```powershell
+minikube start --driver=docker --cpus=4 --memory=6144 --ports=127.0.0.1:7000-7019:7000-7019/udp
+```
+
+Agones를 설치하고, 게임 서버에 그 범위의 포트만 주게 한다(기본은 7000~8000). 포트가 20개이므로 게임 서버도 20대까지 뜬다.
+
+```powershell
+kubectl create namespace agones-system
+kubectl create -f https://raw.githubusercontent.com/googleforgames/agones/release-1.42.0/install/yaml/install.yaml
+kubectl -n agones-system set env deploy/agones-controller MIN_PORT=7000 MAX_PORT=7019
+```
+
+매치메이커는 클라이언트에 노드 IP 대신 `127.0.0.1`을 준다(`matchmaker.yaml`의 `routing.direct.publicHost`).
+
+```
+클라이언트 ─UDP 127.0.0.1:7001─▶ Docker가 연 포트 ─▶ minikube 노드의 7001 ─▶ 게임 서버 Pod
+```
+
+### 2. 우리 서비스 올리기
+
 저장소 루트에서 이미지를 만들고 Redis → om-core → 매치메이커 → 게이트웨이 순서로 적용한다.
 
 ```powershell
@@ -48,4 +72,5 @@ kubectl port-forward svc/gateway 8080:8080
 | 매치메이커 노출 | 클러스터 내부(ClusterIP). 직접 호출은 `kubectl port-forward` | 클러스터 내부. 외부 요청은 API 게이트웨이가 받음 |
 | Quilkin 노출 | NodePort | UDP LoadBalancer |
 | 이미지 | `minikube image build` (매치메이커, om-core, 게이트웨이) | Artifact Registry |
+| 클라이언트에 주는 게임 서버 주소 | `127.0.0.1`(`routing.direct.publicHost`)과 Agones가 준 포트 | 비워서 노드의 외부 IP를 그대로. M6부터는 Quilkin 프록시 주소 |
 | 게임 서버 노드 | minikube 노드 1개 | Spot VM 노드 풀 |
