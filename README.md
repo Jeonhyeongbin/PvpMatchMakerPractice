@@ -41,7 +41,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 │  └─ matchmaker/   매치메이커 (Go, gRPC)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
-├─ deploy/          Kubernetes 매니페스트(Redis, om-core, 매치메이커), om-core 이미지
+├─ deploy/          Kubernetes 매니페스트(Redis, om-core, 매치메이커, 게이트웨이), om-core 이미지
 └─ docs/            아키텍처, 로드맵
 ```
 

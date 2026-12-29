@@ -33,7 +33,7 @@ func TestLoadShippedConfig(t *testing.T) {
 }
 
 // manifestObject는 테스트가 배포 매니페스트에서 보는 필드만 담는다.
-// Service(spec.ports), Deployment(spec.template의 컨테이너 포트), ConfigMap(data)을 한 모양으로 읽는다.
+// Service(spec.ports), Deployment(spec.template의 컨테이너 포트와 환경 변수), ConfigMap(data)을 한 모양으로 읽는다.
 type manifestObject struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
@@ -48,6 +48,10 @@ type manifestObject struct {
 		Template struct {
 			Spec struct {
 				Containers []struct {
+					Env []struct {
+						Name  string `json:"name"`
+						Value string `json:"value"`
+					} `json:"env"`
 					Ports []struct {
 						Name          string `json:"name"`
 						ContainerPort int    `json:"containerPort"`
@@ -248,5 +252,28 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 				t.Errorf("err = %v, want it to contain %q", err, c.wantErr)
 			}
 		})
+	}
+}
+
+// 게이트웨이 매니페스트의 매치메이커 주소가 매치메이커 Service의 gRPC 포트와 맞는지 확인한다.
+func TestGatewayManifestPointsToMatchmaker(t *testing.T) {
+	var addr string
+	for _, o := range readManifest(t, "gateway.yaml") {
+		for _, c := range o.Spec.Template.Spec.Containers {
+			for _, e := range c.Env {
+				if e.Name == "MATCHMAKER_ADDR" {
+					addr = e.Value
+				}
+			}
+		}
+	}
+
+	matchmaker := readManifest(t, "matchmaker.yaml")
+	if !slices.Contains(serviceAddrs(matchmaker), addr) {
+		t.Fatalf("MATCHMAKER_ADDR = %q, want one of %v", addr, serviceAddrs(matchmaker))
+	}
+	_, port, _ := strings.Cut(addr, ":")
+	if got, want := port, strings.TrimPrefix(loadDeployConfig(t).GRPCAddr, ":"); got != want {
+		t.Errorf("MATCHMAKER_ADDR port = %s, matchmaker grpcAddr port = %s", got, want)
 	}
 }

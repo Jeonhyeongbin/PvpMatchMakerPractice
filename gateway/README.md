@@ -26,6 +26,16 @@ go run ./gateway/cmd/gateway
 | `-matchmaker` | `MATCHMAKER_ADDR` | `127.0.0.1:9090` | 매치메이커 gRPC 주소 |
 | `-request-timeout` | | `5s` | 매치메이커 호출 한 번을 기다리는 최대 시간. 넘으면 `504` |
 
+## Kubernetes에 올리기
+
+매니페스트는 [deploy/k8s/gateway.yaml](../deploy/k8s/gateway.yaml)이다. 올리는 순서는 [배포 문서](../deploy/README.md#minikube에-올리기)를 따른다. 아직 인증이 없어서 클러스터 밖으로 열지 않는다(ClusterIP). PC의 클라이언트는 `port-forward`로 연결한다. 그러면 클라이언트 설정의 기본 주소(`http://127.0.0.1:8080`)를 그대로 쓴다.
+
+```powershell
+kubectl port-forward svc/gateway 8080:8080
+```
+
+매치메이커가 내려가면 게이트웨이 Pod는 다시 시작하지 않고 `/readyz`가 `503`이 되어 트래픽만 받지 않는다. 매치메이커가 돌아오면 스스로 복귀한다.
+
 ## 경로
 
 | 경로 | 설명 |
@@ -93,5 +103,4 @@ go test ./gateway/...
 ## 남은 작업
 
 - 개발용 인증: 플레이어 JWT 검증, 매칭 API는 토큰의 플레이어 ID만 신뢰 (M2)
-- Dockerfile과 Kubernetes 매니페스트
 - OpenAPI 문서의 제목·버전과 상태 코드별 오류 응답 (`protoc-gen-openapiv2` 옵션)

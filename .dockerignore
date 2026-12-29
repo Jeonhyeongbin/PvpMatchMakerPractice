@@ -1,9 +1,10 @@
 # 저장소 루트를 컨텍스트로 쓰는 Go 서비스 이미지용. 필요한 파일만 허용한다.
-# (docker/lyra-server는 자기 폴더를 컨텍스트로 쓰므로 이 파일의 영향을 받지 않는다.)
+# (docker/lyra-server는 패키징 결과 폴더를 컨텍스트로 쓰므로 이 파일의 영향을 받지 않는다.)
 *
 !go.mod
 !go.sum
 !gen/
+!gateway/
 !services/
 # om-core 이미지의 Dockerfile. 빌드 도구에 따라 Dockerfile도 컨텍스트에서 찾으므로 허용해 둔다.
 !deploy/om-core/Dockerfile
