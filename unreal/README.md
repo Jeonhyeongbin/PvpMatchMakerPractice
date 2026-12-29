@@ -114,6 +114,7 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 | SDK 서버: `Health Ping Received!` | Health가 도착함 (10초마다) |
 
 - Ready는 서버가 켜져 있는 동안 한 번만 보낸다. 할당된 뒤에 다시 보내면 Agones가 이 서버를 빈 서버로 되돌린다.
+- Linux용 데디서버를 패키징해 컨테이너로 확인하는 방법은 [docker/lyra-server/README.md](../docker/lyra-server/README.md)에 있다.
 - SDK 서버 없이 데디서버를 띄워도 게임은 그대로 동작한다. 다만 SDK 서버를 계속 찾으므로 `LogHttp` 경고가 반복된다.
 
 ### Agones 플러그인에서 고친 곳

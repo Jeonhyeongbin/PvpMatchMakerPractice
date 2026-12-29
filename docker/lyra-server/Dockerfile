@@ -1,32 +1,28 @@
-# syntax=docker/dockerfile:1
+# Lyra 데디서버 이미지. 컴파일과 쿠킹은 UE에서 이미 끝났고, 여기서는 그 결과를 담기만 한다.
+# 이미지에 Lyra 에셋과 엔진 코드가 들어가므로 공개 레지스트리에 올리지 않는다(EULA).
 #
-# Lyra 데디서버 이미지 (초안 - D단계에서 검증 예정)
+# 빌드 컨텍스트는 패키징 결과 폴더다. 만드는 방법은 같은 폴더의 README.md에 있다.
+#   docker build -t lyra-server:dev -f docker/lyra-server/Dockerfile <패키징 폴더>/LinuxServer
 #
-# 빌드 컨텍스트에 패키징된 Linux 서버(LinuxServer/)를 복사해 둔 뒤 빌드한다.
-#   LinuxServer/
-#   ├─ LyraServer.sh
-#   └─ Lyra/Binaries/Linux/LyraServer
-#
-#   docker build -t lyra-server:dev docker/lyra-server
-#
+# LyraServer는 glibc를 동적으로 링크하므로 distroless/static은 쓸 수 없다.
 FROM ubuntu:22.04
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+# HTTPS 인증서 묶음(/etc/ssl/certs/ca-certificates.crt). 기본 이미지에는 없다.
+# 없으면 LyraServer가 HTTPS 서버의 인증서를 확인하지 못하고, 종료 마지막에 Signal 11로 죽는다(종료 코드 139).
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 
-# Unreal 서버는 root로 실행하는 것을 거부하므로 전용 사용자를 만든다.
-RUN useradd --create-home --uid 1000 ue
+# UE 엔진은 root로 실행하면 바로 종료한다(엔진 코드에 있는 검사). 그래서 일반 사용자로 실행한다.
+# Kubernetes의 runAsNonRoot가 확인할 수 있게 USER는 번호로 적는다.
+RUN useradd --uid 1000 --create-home lyra
+WORKDIR /server
+COPY --chown=1000:1000 . .
+USER 1000
 
-WORKDIR /home/ue/server
-
-# Windows에서 빌드하면 실행 권한이 사라질 수 있어 --chmod로 지정한다.
-COPY --chown=ue:ue --chmod=755 LinuxServer/ ./
-
-USER ue
-
-# Agones가 이 컨테이너 포트를 노드의 hostPort에 연결한다. Fleet의 containerPort와 맞출 것.
 EXPOSE 7777/udp
 
-ENTRYPOINT ["./LyraServer.sh"]
-CMD ["/ShooterMaps/Maps/L_Expanse", "-log", "-port=7777"]
+# UE는 출력이 터미널이 아니면 로그를 버퍼에 모았다가 내보낸다. 그러면 kubectl logs에 늦게 보이고,
+# 서버가 갑자기 죽으면 마지막 로그가 사라진다. stdbuf -oL로 한 줄씩 바로 내보낸다.
+# stdbuf는 LyraServer로 바뀌어 실행되므로(exec) 종료 신호(SIGTERM)는 LyraServer가 직접 받는다.
+# 패키징 결과의 LyraServer.sh로 실행하면 셸이 신호를 받고 LyraServer에 넘기지 않는다.
+ENTRYPOINT ["stdbuf", "-oL", "./LyraStarterGame/Binaries/Linux/LyraServer", "LyraStarterGame"]
+CMD ["/ShooterMaps/Maps/L_Expanse", "-log", "-unattended"]
