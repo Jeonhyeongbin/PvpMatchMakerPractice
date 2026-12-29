@@ -13,8 +13,12 @@ public class LyraAgones : ModuleRules
 			"Engine",
 		});
 
-		// C단계에서 추가 예정:
-		//   "Agones"    - Agones UE SDK 플러그인 (Plugins/ThirdParty/Agones)
-		//   "LyraGame"  - 게임 페이즈/플레이어 이벤트 연동
+		PrivateDependencyModuleNames.AddRange(new[]
+		{
+			"Agones",              // Agones 공식 UE 플러그인 (Plugins/ThirdParty/Agones)
+			"LyraGame",            // Experience 로드 완료 시점
+			"ModularGameplay",     // ULyraExperienceManagerComponent의 부모 클래스
+			"CommonLoadingScreen",
+		});
 	}
 }

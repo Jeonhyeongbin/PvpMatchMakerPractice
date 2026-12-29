@@ -13,5 +13,11 @@
 			"Type": "ServerOnly",
 			"LoadingPhase": "Default"
 		}
+	],
+	"Plugins": [
+		{
+			"Name": "Agones",
+			"Enabled": true
+		}
 	]
 }

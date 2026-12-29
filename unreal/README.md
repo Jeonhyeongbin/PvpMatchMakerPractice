@@ -1,6 +1,6 @@
 # Unreal (Lyra) 플러그인
 
-Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에는 **직접 작성한 플러그인과 Lyra 원본에 대한 최소한의 패치**만 둔다.
+Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에는 **직접 작성한 플러그인과 Lyra 원본에 대한 최소한의 패치**만 둔다. Agones 공식 플러그인(`ThirdParty/Agones`)만 예외로 함께 둔다.
 
 ## 기준 버전
 
@@ -8,7 +8,7 @@ Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에�
 |---|---|
 | Unreal Engine (소스 빌드) | `5.8.4-release` |
 | Lyra Starter Game (Fab) | 엔진과 같은 버전 |
-| Agones UE SDK 플러그인 | 클러스터에 설치한 Agones 버전과 같은 릴리스 |
+| Agones UE SDK 플러그인 | `v1.54.0` (SDK 서버 1.42.0과 동작 확인) |
 
 ## 구성
 
@@ -19,16 +19,16 @@ unreal/
 │  │                       Agones Ready/Health/Shutdown, 매칭된 플레이어만 접속 허용
 │  ├─ LyraMatchmaking/     클라이언트 전용 (ClientOnly 모듈)
 │  │                       매치메이커 호출, 자동 접속, Quilkin 토큰 패킷 핸들러
-│  ├─ ThirdParty/Agones/   (추가 예정) Agones 저장소의 sdks/unreal/Agones
+│  ├─ ThirdParty/Agones/   Agones 저장소의 sdks/unreal/Agones (Apache 2.0)
 │  └─ GameFeatures/        (추가 예정) 포트폴리오용 Experience/맵/규칙
 └─ patches/                Lyra 원본을 꼭 고쳐야 할 때만 diff로 보관
 ```
 
 | 플러그인 | 상태 |
 |---|---|
-| `LyraAgones` | 뼈대만 있음. 서버 시작 시 로그 한 줄 출력 |
+| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 플레이어 확인과 Shutdown은 아직 없음 |
 | `LyraMatchmaking` | 메인 메뉴의 버튼이나 콘솔 명령으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
-| `ThirdParty/Agones` | 아직 없음. C단계에서 추가 |
+| `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
 
 ## Lyra 프로젝트에 적용하기
@@ -43,6 +43,9 @@ New-Item -ItemType Junction -Path "C:\경로\Lyra\Plugins\LyraAgones" -Target "C
 ```
 ```powershell
 New-Item -ItemType Junction -Path "C:\경로\Lyra\Plugins\LyraMatchmaking" -Target "C:\경로\portfolio\unreal\Plugins\LyraMatchmaking"
+```
+```powershell
+New-Item -ItemType Junction -Path "C:\경로\Lyra\Plugins\Agones" -Target "C:\경로\portfolio\unreal\Plugins\ThirdParty\Agones"
 ```
 
 ### 재현할 때: 복사
@@ -92,6 +95,35 @@ GatewayUrl=http://127.0.0.1:8080
 - 버튼의 모양은 플러그인의 위젯 블루프린트 `W_Matchmaking`이, 동작은 C++ 부모 클래스 `ULyraMatchmakingWidget`이 맡는다. 버튼으로 참가할 게임 모드는 위젯의 `GameMode` 값이다.
 - Lyra 에셋은 고치지 않는다. 게임의 기본 맵이 시작될 때 플러그인이 위젯을 띄운다.
 - 위젯은 코드에서 경로로만 참조한다. 클라이언트를 패키징할 때는 이 플러그인의 콘텐츠(`/LyraMatchmaking`)를 항상 쿠킹하도록 설정해야 한다.
+
+## Agones 확인 (C단계)
+
+Kubernetes 없이 로컬 SDK 서버로 확인한다. Agones가 게임 서버 Pod에 넣어 주는 SDK 서버와 같은 프로그램이고, 상태를 자기 메모리에만 둔다.
+
+```powershell
+docker run --rm -p 127.0.0.1:9358:9358 us-docker.pkg.dev/agones-images/release/agones-sdk:1.42.0 --local --address=0.0.0.0
+```
+
+A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
+
+| 로그 | 뜻 |
+|---|---|
+| 서버: `LogLyraAgones: Experience loaded, connecting to the Agones SDK server` | 맵 로드가 끝나 SDK 서버를 찾기 시작함 |
+| 서버: `LogLyraAgones: Ready sent (GameServer ...)` | SDK 서버가 응답해 Ready를 보냄 (5초마다 확인하므로 최대 5초 뒤) |
+| SDK 서버: `Ready request has been received!` | Ready가 도착함 |
+| SDK 서버: `Health Ping Received!` | Health가 도착함 (10초마다) |
+
+- Ready는 서버가 켜져 있는 동안 한 번만 보낸다. 할당된 뒤에 다시 보내면 Agones가 이 서버를 빈 서버로 되돌린다.
+- SDK 서버 없이 데디서버를 띄워도 게임은 그대로 동작한다. 다만 SDK 서버를 계속 찾으므로 `LogHttp` 경고가 반복된다.
+
+### Agones 플러그인에서 고친 곳
+
+고친 줄에는 `[수정됨: 이 저장소에서 바꾼 줄]` 주석을 달았다. 버전을 올릴 때 다시 확인한다.
+
+| 파일 | 이유 |
+|---|---|
+| `AgonesSubsystem.cpp`의 `ShouldCreateSubsystem` | 원본은 Server 타깃 빌드에서만 켜진다. 에디터의 `-server` 실행에서도 켜지게 했다 |
+| `Classes.h`의 JSON 키 (세 줄) | UE 5.8에서 JSON 키의 타입이 `FString`이 아니게 되어 컴파일되지 않는다 |
 
 ## 원칙
 

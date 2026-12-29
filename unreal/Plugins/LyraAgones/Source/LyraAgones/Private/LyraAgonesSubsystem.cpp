@@ -1,5 +1,10 @@
 #include "LyraAgonesSubsystem.h"
 
+#include "AgonesSubsystem.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameModes/LyraExperienceManagerComponent.h"
 #include "LyraAgonesLog.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(LyraAgonesSubsystem)
@@ -13,11 +18,50 @@ bool ULyraAgonesSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 void ULyraAgonesSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-	UE_LOG(LogLyraAgones, Log, TEXT("LyraAgones subsystem initialized (Agones integration not implemented yet)"));
+
+	UAgonesSubsystem* Agones = Collection.InitializeDependency<UAgonesSubsystem>();
+	Agones->ConnectedDelegate.AddDynamic(this, &ThisClass::HandleConnected);
+
+	// 이 시점에는 맵이 없다. 맵이 열려 GameState가 생기면 Experience 로드 완료를 기다린다.
+	FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &ThisClass::HandleWorldInitializedActors);
 }
 
 void ULyraAgonesSubsystem::Deinitialize()
 {
-	UE_LOG(LogLyraAgones, Log, TEXT("LyraAgones subsystem deinitialized"));
+	FWorldDelegates::OnWorldInitializedActors.RemoveAll(this);
+
 	Super::Deinitialize();
+}
+
+void ULyraAgonesSubsystem::HandleWorldInitializedActors(const FActorsInitializedParams& Params)
+{
+	const AGameStateBase* GameState = Params.World->GetGameState();
+	if (bReadyRequested || Params.World->GetGameInstance() != GetGameInstance() || !GameState)
+	{
+		return;
+	}
+
+	if (ULyraExperienceManagerComponent* Experience = GameState->FindComponentByClass<ULyraExperienceManagerComponent>())
+	{
+		Experience->CallOrRegister_OnExperienceLoaded(
+			FOnLyraExperienceLoaded::FDelegate::CreateUObject(this, &ThisClass::HandleExperienceLoaded));
+	}
+}
+
+void ULyraAgonesSubsystem::HandleExperienceLoaded(const ULyraExperienceDefinition* Experience)
+{
+	if (bReadyRequested)
+	{
+		return;
+	}
+	bReadyRequested = true;
+
+	// SDK 서버가 응답할 때까지 5초마다 확인하고, 응답하면 Ready를 보낸다.
+	UE_LOG(LogLyraAgones, Log, TEXT("Experience loaded, connecting to the Agones SDK server"));
+	GetGameInstance()->GetSubsystem<UAgonesSubsystem>()->Connect();
+}
+
+void ULyraAgonesSubsystem::HandleConnected(const FGameServerResponse& GameServer)
+{
+	UE_LOG(LogLyraAgones, Log, TEXT("Ready sent (GameServer %s)"), *GameServer.ObjectMeta.Name);
 }
