@@ -26,7 +26,7 @@ unreal/
 
 | 플러그인 | 상태 |
 |---|---|
-| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 플레이어 확인과 Shutdown은 아직 없음 |
+| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽음. 명단에 없는 플레이어 거부와 Shutdown은 아직 없음 |
 | `LyraMatchmaking` | 메인 메뉴의 버튼이나 콘솔 명령으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
 | `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
@@ -110,10 +110,12 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 |---|---|
 | 서버: `LogLyraAgones: Experience loaded, connecting to the Agones SDK server` | 맵 로드가 끝나 SDK 서버를 찾기 시작함 |
 | 서버: `LogLyraAgones: Ready sent (GameServer ...)` | SDK 서버가 응답해 Ready를 보냄 (5초마다 확인하므로 최대 5초 뒤) |
+| 서버: `LogLyraAgones: Allocated for match ..., 2 players: ...` | 할당된 것을 알아차리고 플레이어 명단을 읽음. 로컬 SDK 서버는 할당하지 않으므로 [minikube](../deploy/README.md)에서만 보인다 |
 | SDK 서버: `Ready request has been received!` | Ready가 도착함 |
 | SDK 서버: `Health Ping Received!` | Health가 도착함 (10초마다) |
 
 - Ready는 서버가 켜져 있는 동안 한 번만 보낸다. 할당된 뒤에 다시 보내면 Agones가 이 서버를 빈 서버로 되돌린다.
+- 할당은 `WatchGameServer`로 알아차린다. SDK 서버가 GameServer가 바뀔 때마다 WebSocket으로 알려 준다. 구독을 시작할 때도 지금 상태를 한 번 보내 주므로, Ready 직후에 할당되어도 놓치지 않는다.
 - Linux용 데디서버를 패키징해 컨테이너로 확인하는 방법은 [docker/lyra-server/README.md](../docker/lyra-server/README.md)에 있다.
 - SDK 서버 없이 데디서버를 띄워도 게임은 그대로 동작한다. 다만 SDK 서버를 계속 찾으므로 `LogHttp` 경고가 반복된다.
 

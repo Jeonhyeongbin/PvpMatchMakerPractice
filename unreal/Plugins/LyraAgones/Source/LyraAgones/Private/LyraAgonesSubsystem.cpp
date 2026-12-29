@@ -64,4 +64,26 @@ void ULyraAgonesSubsystem::HandleExperienceLoaded(const ULyraExperienceDefinitio
 void ULyraAgonesSubsystem::HandleConnected(const FGameServerResponse& GameServer)
 {
 	UE_LOG(LogLyraAgones, Log, TEXT("Ready sent (GameServer %s)"), *GameServer.ObjectMeta.Name);
+
+	FGameServerDelegate OnChanged;
+	OnChanged.BindDynamic(this, &ThisClass::HandleGameServerChanged);
+	GetGameInstance()->GetSubsystem<UAgonesSubsystem>()->WatchGameServer(OnChanged);
+}
+
+void ULyraAgonesSubsystem::HandleGameServerChanged(const FGameServerResponse& GameServer)
+{
+	// 할당된 뒤에도 GameServer가 바뀔 때마다 불리므로 처음 한 번만 처리한다.
+	if (bAllocated || GameServer.Status.State != TEXT("Allocated"))
+	{
+		return;
+	}
+	bAllocated = true;
+
+	// 매치메이커(engine.go)가 할당을 요청할 때 붙인 값. 명단은 플레이어 ID를 쉼표로 이은 문자열이다.
+	const TMap<FString, FString>& Annotations = GameServer.ObjectMeta.Annotations;
+	const FString Players = Annotations.FindRef(TEXT("matchmaker/players"));
+	Players.ParseIntoArray(AllowedPlayers, TEXT(","));
+
+	UE_LOG(LogLyraAgones, Log, TEXT("Allocated for match %s, %d players: %s"),
+		*Annotations.FindRef(TEXT("matchmaker/match-id")), AllowedPlayers.Num(), *Players);
 }

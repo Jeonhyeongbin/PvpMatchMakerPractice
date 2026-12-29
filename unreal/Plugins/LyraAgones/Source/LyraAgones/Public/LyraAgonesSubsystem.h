@@ -14,9 +14,9 @@ struct FGameServerResponse;
  *
  *  - Health: 공식 플러그인이 10초마다 스스로 보낸다.
  *  - Ready: 첫 맵의 Experience 로드가 끝나면 한 번 보낸다.
+ *  - 할당 감지: GameServer가 Allocated로 바뀌면 매치메이커가 붙인 플레이어 명단을 읽어 보관한다.
  *
  * 구현 예정:
- *  - 할당되면 GameServer 어노테이션(matchmaker/players)을 읽어 허용 플레이어 목록 보관 (C-2)
  *  - 허용 목록에 없는 플레이어 거부 (C-3)
  *  - 매치 종료, 모든 플레이어 이탈, 할당 뒤 아무도 접속하지 않을 때 Shutdown (C-4)
  */
@@ -37,6 +37,15 @@ private:
 	UFUNCTION()
 	void HandleConnected(const FGameServerResponse& GameServer);
 
+	/** GameServer가 바뀔 때마다 불린다. 구독을 시작할 때도 지금 상태로 한 번 불린다. */
+	UFUNCTION()
+	void HandleGameServerChanged(const FGameServerResponse& GameServer);
+
 	/** Ready는 한 번만 보낸다. 할당된 뒤에 다시 보내면 Agones가 이 서버를 빈 서버로 되돌린다. */
 	bool bReadyRequested = false;
+
+	bool bAllocated = false;
+
+	/** 이 매치에 들어올 플레이어의 ID. 할당되기 전에는 비어 있다. */
+	TArray<FString> AllowedPlayers;
 };
