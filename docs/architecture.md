@@ -59,7 +59,7 @@ flowchart TB
 5. Quilkin 관리 서버가 GameServer의 토큰 어노테이션을 보고, 토큰과 서버 주소의 매핑을 프록시에 배포한다.
 6. 클라이언트는 `MATCHED` 응답을 받아 Quilkin 주소로 접속한다. 모든 패킷 끝에 자기 토큰을 붙인다.
 7. Quilkin은 토큰을 떼어내고(Capture 필터) 해당 GameServer로 전달한다(TokenRouter 필터).
-8. 서버는 `PreLogin`에서 허용 목록에 없는 플레이어를 거부한다.
+8. 서버는 `PreLogin`에서 허용 목록에 없는 플레이어를 거부한다. 클라이언트가 매칭할 때와 접속할 때 같은 플레이어 ID(엔진의 `UniqueNetId`)를 보낸다.
 9. 매치가 끝나면 서버가 `Shutdown()`을 호출하고, Fleet이 새 Ready 서버로 채운다.
 
 ## 라우팅 모드

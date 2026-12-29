@@ -2,7 +2,9 @@
 
 #include "Dom/JsonObject.h"
 #include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "GameFramework/OnlineReplStructs.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HttpModule.h"
@@ -94,8 +96,7 @@ bool ULyraMatchmakingSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 void ULyraMatchmakingSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-	PlayerId = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphensLower);
-	UE_LOG(LogLyraMatchmaking, Log, TEXT("LyraMatchmaking subsystem initialized (gateway %s, player %s)"), *GatewayUrl, *PlayerId);
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("LyraMatchmaking subsystem initialized (gateway %s)"), *GatewayUrl);
 }
 
 void ULyraMatchmakingSubsystem::Deinitialize()
@@ -112,16 +113,27 @@ void ULyraMatchmakingSubsystem::StartMatchmaking(const FString& GameMode)
 		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Already matchmaking (ticket '%s')"), *TicketId);
 		return;
 	}
+
+	// 게임 서버는 매치 명단에 있는 플레이어만 받는다. 그래서 접속할 때 엔진이 서버에 보내는 ID와 같은 값으로 매칭한다.
+	const ULocalPlayer* LocalPlayer = GetGameInstance()->GetFirstGamePlayer();
+	const FUniqueNetIdRepl PlayerId = LocalPlayer ? LocalPlayer->GetPreferredUniqueNetId() : FUniqueNetIdRepl();
+	if (!PlayerId.IsValid())
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Cannot join the queue before the player has logged in"));
+		SetStatusMessage(LOCTEXT("NotLoggedIn", "로그인이 끝난 뒤 다시 시도하세요"));
+		return;
+	}
+
 	bMatchmaking = true;
 	SetStatusMessage(LOCTEXT("Joining", "매칭 요청 중..."));
 
 	const TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
-	Body->SetStringField(TEXT("playerId"), PlayerId);
+	Body->SetStringField(TEXT("playerId"), PlayerId.ToString());
 	Body->SetStringField(TEXT("gameMode"), GameMode);
 	FString Content;
 	FJsonSerializer::Serialize(Body, TJsonWriterFactory<>::Create(&Content));
 
-	UE_LOG(LogLyraMatchmaking, Log, TEXT("Joining queue: %s"), *GameMode);
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("Joining queue: %s (player %s)"), *GameMode, *PlayerId.ToString());
 	const TSharedRef<IHttpRequest> Request = MakeRequest(TEXT("POST"), TEXT("/v1/tickets"));
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	Request->SetContentAsString(Content);

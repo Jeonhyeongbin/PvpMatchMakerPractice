@@ -3,8 +3,11 @@
 #include "AgonesSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GameFramework/GameModeBase.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/OnlineReplStructs.h"
 #include "GameModes/LyraExperienceManagerComponent.h"
+#include "HAL/PlatformMisc.h"
 #include "LyraAgonesLog.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(LyraAgonesSubsystem)
@@ -24,10 +27,17 @@ void ULyraAgonesSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	// 이 시점에는 맵이 없다. 맵이 열려 GameState가 생기면 Experience 로드 완료를 기다린다.
 	FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &ThisClass::HandleWorldInitializedActors);
+
+	// Agones가 모든 게임 서버 컨테이너에 넣는 환경 변수. 개발 중에 직접 띄운 서버에는 없으므로 아무나 접속할 수 있다.
+	if (!FPlatformMisc::GetEnvironmentVariable(TEXT("AGONES_SDK_HTTP_PORT")).IsEmpty())
+	{
+		FGameModeEvents::OnGameModePreLoginEvent().AddUObject(this, &ThisClass::HandlePreLogin);
+	}
 }
 
 void ULyraAgonesSubsystem::Deinitialize()
 {
+	FGameModeEvents::OnGameModePreLoginEvent().RemoveAll(this);
 	FWorldDelegates::OnWorldInitializedActors.RemoveAll(this);
 
 	Super::Deinitialize();
@@ -86,4 +96,15 @@ void ULyraAgonesSubsystem::HandleGameServerChanged(const FGameServerResponse& Ga
 
 	UE_LOG(LogLyraAgones, Log, TEXT("Allocated for match %s, %d players: %s"),
 		*Annotations.FindRef(TEXT("matchmaker/match-id")), AllowedPlayers.Num(), *Players);
+}
+
+void ULyraAgonesSubsystem::HandlePreLogin(AGameModeBase* GameMode, const FUniqueNetIdRepl& NewPlayer, FString& ErrorMessage)
+{
+	// 클라이언트(LyraMatchmaking)는 매칭을 요청할 때도 이 ID를 보낸다.
+	const FString PlayerId = NewPlayer.ToString();
+	if (ErrorMessage.IsEmpty() && !AllowedPlayers.Contains(PlayerId))
+	{
+		UE_LOG(LogLyraAgones, Warning, TEXT("Rejected player %s: not in this match"), *PlayerId);
+		ErrorMessage = TEXT("You are not in this match.");
+	}
 }

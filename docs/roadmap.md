@@ -38,7 +38,8 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | A-Linux. Linux 서버 패키징과 Docker 실행 ✅ | 컨테이너 서버에 Windows 클라이언트 접속, Ready·Health, `SIGTERM`에 정상 종료. 방법은 [이미지 문서](../docker/lyra-server/README.md) |
 | minikube에서 접속 ✅ | 클라이언트의 매칭 버튼 → 게이트웨이 → 매치메이커 → Agones가 할당한 Lyra 서버에 접속. 클라이언트 두 개가 같은 서버에 들어가는 것 확인. 방법은 [배포 문서](../deploy/README.md) |
 | C-2. 할당 감지와 플레이어 명단 ✅ | 할당되면 서버가 알림을 받아 `matchmaker/players` 명단을 읽는 것을 minikube에서 확인 |
-| C-3, C-4. 플레이어 확인과 Shutdown | 허용 목록에 없는 플레이어 접속 거부. 매치가 끝나거나 모두 나가면 Shutdown. 할당 뒤 일정 시간 안에 아무도 접속하지 않아도 스스로 Shutdown (매치메이커가 할당 시간 초과로 포기한 서버가 남지 않게) |
+| C-3. 플레이어 확인 ✅ | 명단에 없는 플레이어와 할당되기 전의 접속을 서버가 거부하는 것을 minikube에서 확인 |
+| C-4. Shutdown | 매치가 끝나거나 모두 나가면 Shutdown. 할당 뒤 일정 시간 안에 아무도 접속하지 않아도 스스로 Shutdown (매치메이커가 할당 시간 초과로 포기한 서버가 남지 않게) |
 
 Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제 Agones에서 접속하는 것을 앞당기려고 C-2 이후는 Linux 이미지 다음에 한다.
 

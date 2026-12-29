@@ -17,6 +17,7 @@ public class LyraMatchmaking : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
+			"CoreOnline",          // 플레이어의 ID (FUniqueNetIdRepl)
 			"EngineSettings",
 			"Json",
 			"Slate",

@@ -62,9 +62,6 @@ private:
 	UPROPERTY(Config)
 	FString GatewayUrl = TEXT("http://127.0.0.1:8080");
 
-	/** 로그인이 생기기 전까지는 실행할 때마다 새로 만든다. 한 PC에서 클라이언트를 여러 개 띄워도 겹치지 않는다. */
-	FString PlayerId;
-
 	/** 참가 요청을 보낸 때부터 끝난 상태가 될 때까지 true. */
 	bool bMatchmaking = false;
 
