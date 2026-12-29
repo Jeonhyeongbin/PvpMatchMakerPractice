@@ -190,7 +190,7 @@ func newRedis(ctx context.Context, cfg config.RedisConfig) (*redis.Client, error
 func newAllocator(cfg config.AllocationConfig, log *slog.Logger) (allocation.Allocator, error) {
 	switch cfg.Mode {
 	case config.AllocatorAgones:
-		client, err := allocation.NewKubernetesClient()
+		client, err := allocation.NewAgonesClient()
 		if err != nil {
 			return nil, err
 		}

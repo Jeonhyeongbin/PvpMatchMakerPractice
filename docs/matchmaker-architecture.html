@@ -436,20 +436,21 @@ allocated, err := e.allocateMatch(ctx, mode, players)
         <table>
           <tbody>
             <tr><td class="nw"><b>fake</b></td><td>쿠버네티스 없이 설정한 주소(기본 127.0.0.1:7777)를 돌려준다. <code>capacity</code>를 주면 그 수를 넘을 때 용량 부족을 흉내 낸다.</td></tr>
-            <tr><td class="nw"><b>agones</b></td><td>client-go 동적 클라이언트로 <code>GameServerAllocation</code>을 만든다. Agones Go 패키지를 끌어오지 않아 Kubernetes 라이브러리 버전이 묶이지 않는다. 클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig로 인증한다.</td></tr>
+            <tr><td class="nw"><b>agones</b></td><td>Agones 공식 Go 패키지(<code>agones.dev/agones</code>)의 클라이언트로 <code>GameServerAllocation</code>을 만든다. 필드 이름과 상태 값을 컴파일러가 확인한다. 클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig로 인증한다.</td></tr>
           </tbody>
         </table>
-        <div class="code"><span class="file">internal/allocation/agones.go · BuildAllocation (요약)</span><button class="cp" type="button">복사</button><pre><code>"apiVersion": "allocation.agones.dev/v1",
-"kind":       "GameServerAllocation",
-"spec": map[string]any{
-	"selectors": []any{
-		map[string]any{"matchLabels": toAnyMap(req.Selector)},
+        <div class="code"><span class="file">internal/allocation/agones.go · BuildAllocation (요약)</span><button class="cp" type="button">복사</button><pre><code>&amp;allocationv1.GameServerAllocation{
+	Spec: allocationv1.GameServerAllocationSpec{
+		Selectors: []allocationv1.GameServerSelector{
+			{LabelSelector: metav1.LabelSelector{MatchLabels: req.Selector}},
+		},
+		Scheduling: apis.Packed,
+		MetaPatch: allocationv1.MetaPatch{
+			Labels:      req.Labels,      <span class="cm">// match-id, game-mode</span>
+			Annotations: req.Annotations, <span class="cm">// players, quilkin.dev/tokens</span>
+		},
 	},
-	"metadata": map[string]any{
-		"labels":      toAnyMap(req.Labels),      <span class="cm">// match-id, game-mode</span>
-		"annotations": toAnyMap(req.Annotations), <span class="cm">// players, quilkin.dev/tokens</span>
-	},
-},</code></pre></div>
+}</code></pre></div>
       </div>
       <div class="panel">
         <h3>routing.Router · <code>routing.mode</code></h3>
@@ -483,7 +484,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
 }</code></pre></div>
       <div class="code"><span class="file">cmd/matchmaker/main.go · newAllocator</span><button class="cp" type="button">복사</button><pre><code><span class="kw">switch</span> cfg.Mode {
 <span class="kw">case</span> config.AllocatorAgones:
-	client, err := allocation.NewKubernetesClient()
+	client, err := allocation.NewAgonesClient()
 	<span class="kw">if</span> err != nil {
 		<span class="kw">return</span> nil, err
 	}

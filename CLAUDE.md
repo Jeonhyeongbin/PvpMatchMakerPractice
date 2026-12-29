@@ -67,7 +67,7 @@ deploy/                        배포
   - 대기 인원 지표는 MMF가 om-core에서 받은 풀의 크기로 기록한다.
 - `Get`이 돌려주는 `*Ticket`은 읽은 시점의 사본이다. 서비스와 엔진은 읽기만 하고, 상태는 `Store` 메서드로만 바꾼다.
 - 바꿔 끼우는 지점은 인터페이스다. 새 구현은 이 경계 뒤에 추가한다.
-  - `allocation.Allocator`: `Fake` | `Agones`
+  - `allocation.Allocator`: `Fake` | `Agones`(Agones 공식 Go 패키지 `agones.dev/agones`의 클라이언트. UE 플러그인과 같은 버전으로 맞춘다)
   - `routing.Router`: `Direct` | `Quilkin`
   - `matchmaking.Queue`: `openmatch.Queue`(om-core) | `FakeQueue`(om-core 없이 테스트, 활성화가 바로 반영됨)
   - `Clock`: 테스트에서 가짜 시계로 시간을 돌린다

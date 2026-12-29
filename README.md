@@ -22,7 +22,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | 백엔드 서비스 | 매치메이커, 세션 서비스 (Go) | 매치메이커 완료 |
 | 매칭 대기열 | Open Match 2 (om-core: 대기열과 매칭 호출, 매칭 규칙은 매치메이커 안의 MMF) | 사용 중 |
 | 데이터 | Redis (`go-redis`, Lua 스크립트, 티켓 상태), PostgreSQL (`pgx`, 세션·전적) | Redis 사용 중, PostgreSQL은 M4 |
-| 오케스트레이션 | Kubernetes (minikube, `client-go`), Agones (할당, Fleet, 웹훅 오토스케일러) | 할당 사용 중, 스케일링은 M5 |
+| 오케스트레이션 | Kubernetes (minikube, `client-go`), Agones (할당, Fleet, 웹훅 오토스케일러. 공식 Go 패키지와 UE 플러그인 사용) | 할당 사용 중, 스케일링은 M5 |
 | 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
 | 관측 | OpenTelemetry, Prometheus, Grafana, Loki, Tempo, Alertmanager | M7 |
 | 운영 | GitHub Actions (CI), Helm | CI 사용 중, Helm은 M5 |
