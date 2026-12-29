@@ -33,7 +33,7 @@ func TestLoadShippedConfig(t *testing.T) {
 }
 
 // manifestObject는 테스트가 배포 매니페스트에서 보는 필드만 담는다.
-// Service(spec.ports), Deployment(spec.template의 컨테이너 포트와 환경 변수), ConfigMap(data)을 한 모양으로 읽는다.
+// Service(spec.ports), Deployment(spec.template의 컨테이너 포트와 환경 변수), Fleet(spec.template의 게임 포트), ConfigMap(data)을 한 모양으로 읽는다.
 type manifestObject struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
@@ -47,6 +47,9 @@ type manifestObject struct {
 		} `json:"ports"`
 		Template struct {
 			Spec struct {
+				Ports []struct {
+					Name string `json:"name"`
+				} `json:"ports"`
 				Containers []struct {
 					Env []struct {
 						Name  string `json:"name"`
@@ -183,6 +186,21 @@ func TestDeployOpenMatchAddressesMatchServices(t *testing.T) {
 	if got := targetContainerPort(mm, cfg.OpenMatch.MMFPort); got != cfg.OpenMatch.MMFPort {
 		t.Errorf("matchmaker service port %d reaches container port %d, want %d (the MMF server port)",
 			cfg.OpenMatch.MMFPort, got, cfg.OpenMatch.MMFPort)
+	}
+}
+
+// 매치메이커가 할당할 때 고르는 Fleet 이름과 읽는 포트 이름이 Fleet 매니페스트와 맞는지 확인한다.
+// 어긋나면 서버가 떠 있어도 "빈 서버 없음"이 되거나 접속할 포트를 찾지 못한다.
+func TestDeployFleetMatchesConfig(t *testing.T) {
+	cfg := loadDeployConfig(t)
+	fleet := readManifest(t, "lyra-fleet.yaml")[0]
+
+	if got := cfg.Matchmaking.GameModes["elimination"].FleetSelector["agones.dev/fleet"]; got != fleet.Metadata.Name {
+		t.Errorf("elimination fleetSelector = %q, want the fleet name %q", got, fleet.Metadata.Name)
+	}
+	ports := fleet.Spec.Template.Spec.Ports
+	if len(ports) != 1 || ports[0].Name != cfg.Allocation.PortName {
+		t.Errorf("fleet ports = %v, want one named %q (deploy ConfigMap allocation.portName)", ports, cfg.Allocation.PortName)
 	}
 }
 

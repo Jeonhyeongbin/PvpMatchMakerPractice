@@ -1,0 +1,41 @@
+# Lyra 데디서버 Fleet. Agones가 아래 틀로 GameServer(Pod)를 만들고, 할당된 서버까지 합쳐 replicas만큼 유지한다.
+# 이미지는 공개 레지스트리에 올리지 않으므로(EULA) 직접 만들어 넣는다(docker/lyra-server/README.md).
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  # 이 이름이 GameServer의 agones.dev/fleet 라벨이 된다. 매치메이커의 fleetSelector가 이 라벨로 고른다.
+  name: lyra-elimination
+  namespace: default
+spec:
+  replicas: 2
+  template:
+    spec:
+      ports:
+        # 매치메이커의 allocation.portName과 같아야 한다.
+        - name: default
+          # 노드의 포트는 Agones가 MIN_PORT~MAX_PORT에서 하나 골라 준다.
+          portPolicy: Dynamic
+          containerPort: 7777
+          protocol: UDP
+      # 서버는 10초마다 Health를 보낸다. 뜨는 동안 30초는 봐주고, 그 뒤 30초(10초 × 3번) 끊기면 비정상으로 본다.
+      health:
+        initialDelaySeconds: 30
+        periodSeconds: 10
+        failureThreshold: 3
+      template:
+        spec:
+          containers:
+            - name: lyra-server
+              image: lyra-server:dev
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  memory: 2Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                capabilities:
+                  drop: ["ALL"]

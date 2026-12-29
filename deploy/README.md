@@ -9,7 +9,7 @@ Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은
 | `k8s/om-core.yaml` | 매칭 대기열(om-core). memory 모드 한 대 Deployment(업데이트는 Recreate), Service(ClusterIP, 50581) | 작성됨 |
 | `k8s/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP, om-core가 부르는 MMF 50502 포함), RBAC(할당 권한만), ConfigMap. `redis.yaml`과 `om-core.yaml`을 먼저 적용한다 | 작성됨 |
 | `k8s/gateway.yaml` | API 게이트웨이(Go) Deployment, Service(ClusterIP, 8080). 인증이 없는 동안은 클러스터 밖으로 열지 않는다 | 작성됨 |
-| `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet (모드별 `agones.dev/fleet` 라벨). Lyra 이미지 전에는 Agones `simple-game-server`로 | M5 |
+| `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet, 서버 2대. `elimination` 모드만 있고 `controlpoints`는 아직 없다 | 작성됨 |
 | `k8s/lyra-fleetautoscaler.yaml` | Buffer 정책 FleetAutoscaler | M5 |
 | `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | M6 |
 | `monitoring/` | OTel Collector, Prometheus, Loki, Tempo, Grafana 대시보드 | M7 |
@@ -58,8 +58,36 @@ PC에서 게이트웨이를 부르려면 포트를 연결해 둔다.
 kubectl port-forward svc/gateway 8080:8080
 ```
 
+### 3. Lyra 서버 올리기
+
+Lyra 서버 이미지를 만들고([이미지 문서](../docker/lyra-server/README.md)) minikube에 넣은 뒤 Fleet을 적용한다.
+
+```powershell
+minikube image load lyra-server:dev
+kubectl apply -f deploy/k8s/lyra-fleet.yaml
+kubectl get gameservers
+```
+
+`minikube image load`가 `wmic` 오류로 실패하면(최신 Windows 11에는 `wmic`이 없다) 파일로 옮긴다.
+
+```powershell
+docker save -o lyra-server.tar lyra-server:dev
+docker cp lyra-server.tar minikube:/home/docker/lyra-server.tar
+docker exec minikube docker load -i /home/docker/lyra-server.tar
+```
+
+서버가 `Ready`가 되면 `kubectl port-forward svc/gateway 8080:8080`을 켜 두고 Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`maxWait`) 뒤 매칭되어 같은 서버로 접속한다.
+
+아직 서버가 스스로 종료하지 않아서(M1의 C-4), 모두 나가도 `Allocated`로 남아 다음 매치에 쓰이지 않는다. 지우면 Fleet이 새 서버로 채운다.
+
+```powershell
+kubectl delete gameserver <이름>
+```
+
+### 참고
+
 매치메이커가 Redis보다 먼저 뜨면 종료했다가 Kubernetes가 다시 띄울 때 연결된다. om-core가 늦게 뜨면 그동안 `CreateTicket`이 실패한다.
-매치메이커 설정의 주소(`redis.addr`, `openMatch.addr`, `openMatch.mmfHost`·`mmfPort`)와 게이트웨이의 `MATCHMAKER_ADDR`가 각 매니페스트의 Service와 맞는지는 `services/matchmaker/internal/config`의 테스트가 확인한다.
+매치메이커 설정의 주소(`redis.addr`, `openMatch.addr`, `openMatch.mmfHost`·`mmfPort`)와 게이트웨이의 `MATCHMAKER_ADDR`가 각 매니페스트의 Service와 맞는지, `fleetSelector`와 `portName`이 Fleet과 맞는지는 `services/matchmaker/internal/config`의 테스트가 확인한다.
 
 ## 환경별 값
 
@@ -71,6 +99,6 @@ kubectl port-forward svc/gateway 8080:8080
 | om-core | memory 모드 한 대. 다시 뜨면 대기 티켓을 잊는다(그 티켓은 조회할 때 대기 시간이 지나 `EXPIRED`) | redis 모드(`OM_REDIS_WRITE_HOST`, `OM_REDIS_READ_HOST`)로 바꿔 여러 대. GKE 단계에서 정한다 |
 | 매치메이커 노출 | 클러스터 내부(ClusterIP). 직접 호출은 `kubectl port-forward` | 클러스터 내부. 외부 요청은 API 게이트웨이가 받음 |
 | Quilkin 노출 | NodePort | UDP LoadBalancer |
-| 이미지 | `minikube image build` (매치메이커, om-core, 게이트웨이) | Artifact Registry |
+| 이미지 | `minikube image build` (매치메이커, om-core, 게이트웨이), `minikube image load` (Lyra 서버) | Artifact Registry. Lyra 이미지는 반드시 비공개(EULA) |
 | 클라이언트에 주는 게임 서버 주소 | `127.0.0.1`(`routing.direct.publicHost`)과 Agones가 준 포트 | 비워서 노드의 외부 IP를 그대로. M6부터는 Quilkin 프록시 주소 |
 | 게임 서버 노드 | minikube 노드 1개 | Spot VM 노드 풀 |

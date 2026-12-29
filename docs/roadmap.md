@@ -36,7 +36,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | B. 클라이언트 매칭 플러그인 ✅ | 메인 메뉴의 버튼(또는 콘솔 명령 `Matchmake elimination`)으로 티켓 생성, 폴링, 자동 접속, 취소. 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다 |
 | C-1. 데디서버의 Ready, Health ✅ | Agones 공식 UE 플러그인 사용. 로컬 SDK 서버로, 맵 로드가 끝난 뒤 Ready를 한 번 보내고 Health를 계속 보내는 것 확인 |
 | A-Linux. Linux 서버 패키징과 Docker 실행 ✅ | 컨테이너 서버에 Windows 클라이언트 접속, Ready·Health, `SIGTERM`에 정상 종료. 방법은 [이미지 문서](../docker/lyra-server/README.md) |
-| minikube에서 접속 | 게이트웨이 매니페스트 추가 ✅. 클라이언트의 매칭 버튼으로 Agones가 할당한 Lyra 서버에 접속 |
+| minikube에서 접속 ✅ | 클라이언트의 매칭 버튼 → 게이트웨이 → 매치메이커 → Agones가 할당한 Lyra 서버에 접속. 클라이언트 두 개가 같은 서버에 들어가는 것 확인. 방법은 [배포 문서](../deploy/README.md) |
 | C-2 ~ C-4. 플레이어 확인과 Shutdown | 허용 목록에 없는 플레이어 접속 거부. 매치가 끝나거나 모두 나가면 Shutdown. 할당 뒤 일정 시간 안에 아무도 접속하지 않아도 스스로 Shutdown (매치메이커가 할당 시간 초과로 포기한 서버가 남지 않게) |
 
 Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제 Agones에서 접속하는 것을 앞당기려고 C-2 이후는 Linux 이미지 다음에 한다.
@@ -116,7 +116,7 @@ Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제
 | FleetAutoscaler | 버퍼 정책으로 시작, 이후 웹훅 오토스케일러(Go)가 대기열 길이와 할당 속도로 목표 서버 수 계산 |
 | 서버 생명주기 검증 | 매치 종료 후 Shutdown, Fleet이 Ready 서버를 다시 채우는 과정 확인 |
 
-Lyra 서버 이미지(M1)가 나오기 전에는 Agones의 테스트 게임 서버(`simple-game-server`)로 Fleet, FleetAutoscaler, 생명주기를 먼저 확인하고, 나중에 Fleet의 이미지만 Lyra로 바꾼다. 매치메이커의 실제 할당(`Allocated`, 빈 서버가 없을 때의 `UnAllocated`)은 이 게임 서버로 minikube에서 확인했다.
+Lyra Fleet 매니페스트(`deploy/k8s/lyra-fleet.yaml`)는 M1에서 만들었다. 매치메이커의 실제 할당(`Allocated`)은 Lyra 서버로, 빈 서버가 없을 때(`UnAllocated`)는 Agones의 테스트 게임 서버(`simple-game-server`)로 minikube에서 확인했다.
 
 ### M6. Quilkin
 
