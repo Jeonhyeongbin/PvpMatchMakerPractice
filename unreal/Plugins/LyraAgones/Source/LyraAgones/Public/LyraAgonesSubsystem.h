@@ -18,9 +18,7 @@ struct FUniqueNetIdRepl;
  *  - Ready: 첫 맵의 Experience 로드가 끝나면 한 번 보낸다.
  *  - 할당 감지: GameServer가 Allocated로 바뀌면 매치메이커가 붙인 플레이어 명단을 읽어 보관한다.
  *  - 플레이어 확인: 명단에 없는 플레이어의 접속을 거부한다. 할당되기 전에는 명단이 비어 있어 모두 거부한다.
- *
- * 구현 예정:
- *  - 매치 종료, 모든 플레이어 이탈, 할당 뒤 아무도 접속하지 않을 때 Shutdown (C-4)
+ *  - Shutdown: 매치가 끝나거나, 할당된 서버에 한동안 아무도 없으면 보낸다. Agones가 이 서버를 지우고 새 서버를 띄운다.
  */
 UCLASS()
 class LYRAAGONES_API ULyraAgonesSubsystem : public UGameInstanceSubsystem
@@ -46,6 +44,14 @@ private:
 	/** 접속을 받아들이기 직전에 불린다. ErrorMessage를 채우면 엔진이 접속을 거부한다. */
 	void HandlePreLogin(AGameModeBase* GameMode, const FUniqueNetIdRepl& NewPlayer, FString& ErrorMessage);
 
+	/** 맵을 다 열었을 때 불린다. Lyra는 매치가 끝나면 맵을 다시 여므로, 할당된 뒤에 불리면 매치가 끝난 것이다. */
+	void HandleMapLoaded(UWorld* World);
+
+	/** 할당된 뒤 주기적으로 불린다. 아무도 접속하지 않은 경우와 모두 나간 경우를 함께 처리한다. */
+	void CheckEmpty();
+
+	void RequestShutdown(const TCHAR* Reason);
+
 	/** Ready는 한 번만 보낸다. 할당된 뒤에 다시 보내면 Agones가 이 서버를 빈 서버로 되돌린다. */
 	bool bReadyRequested = false;
 
@@ -53,4 +59,9 @@ private:
 
 	/** 이 매치에 들어올 플레이어의 ID. 할당되기 전에는 비어 있다. */
 	TArray<FString> AllowedPlayers;
+
+	FTimerHandle EmptyCheckTimer;
+
+	/** 아무도 없는 상태로 지난 시간(초). 한 명이라도 있으면 0으로 돌아간다. */
+	float EmptySeconds = 0.0f;
 };

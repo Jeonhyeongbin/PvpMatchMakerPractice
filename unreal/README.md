@@ -26,7 +26,7 @@ unreal/
 
 | 플러그인 | 상태 |
 |---|---|
-| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고, 명단에 없는 플레이어의 접속을 거부. Shutdown은 아직 없음 |
+| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고, 명단에 없는 플레이어의 접속을 거부. 매치가 끝나거나 60초 동안 아무도 없으면 Shutdown |
 | `LyraMatchmaking` | 메인 메뉴의 버튼이나 콘솔 명령으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
 | `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
@@ -111,7 +111,8 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 | 서버: `LogLyraAgones: Experience loaded, connecting to the Agones SDK server` | 맵 로드가 끝나 SDK 서버를 찾기 시작함 |
 | 서버: `LogLyraAgones: Ready sent (GameServer ...)` | SDK 서버가 응답해 Ready를 보냄 (5초마다 확인하므로 최대 5초 뒤) |
 | 서버: `LogLyraAgones: Allocated for match ..., 2 players: ...` | 할당된 것을 알아차리고 플레이어 명단을 읽음. 로컬 SDK 서버는 할당하지 않으므로 [minikube](../deploy/README.md)에서만 보인다 |
-| 서버: `LogLyraAgones: Rejected player ...: not in this match` | 명단에 없는 플레이어의 접속을 거부함. 이것도 minikube에서만 보인다 |
+| 서버: `LogLyraAgones: Rejected player ...: not in this match` | 명단에 없는 플레이어의 접속을 거부함. 로컬 SDK 서버와 함께 띄우면 명단이 없어서 누가 접속해도 보인다 |
+| 서버: `LogLyraAgones: Requesting shutdown: ...` | 매치가 끝났거나(`match ended`) 아무도 없어서(`no players`) Shutdown을 보냄. 이것도 minikube에서만 보인다 |
 | SDK 서버: `Ready request has been received!` | Ready가 도착함 |
 | SDK 서버: `Health Ping Received!` | Health가 도착함 (10초마다) |
 
@@ -126,8 +127,22 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 2. 서버(`LyraAgones`)는 접속을 받아들이기 직전에 불리는 엔진 이벤트(`FGameModeEvents::OnGameModePreLoginEvent()`)에서 그 ID가 명단에 있는지 본다. 없으면 `You are not in this match.`로 거부한다.
 
 - 할당되기 전에는 명단이 비어 있으므로 모두 거부한다. 매치 전에 들어와 기다리는 플레이어가 없게 한다.
-- Agones가 띄운 서버에서만 검사한다(Agones가 컨테이너에 넣는 환경 변수 `AGONES_SDK_HTTP_PORT`로 구분). 에디터의 `-server`나 `docker run`으로 직접 띄운 서버에는 아무나 접속할 수 있다.
+- SDK 서버에 연결된 뒤부터 검사한다. SDK 서버 없이 직접 띄운 서버(에디터의 `-server`, `docker run`)에는 아무나 접속할 수 있다. 로컬 SDK 서버를 함께 띄우면 명단이 없어서 모두 거부된다.
 - 아직 로그인 인증이 없어서 클라이언트가 보낸 ID가 진짜인지는 확인하지 못한다. 남의 ID를 알아내 흉내 내는 것은 개발용 인증을 넣을 때 막는다.
+
+### 서버가 스스로 종료하기
+
+할당된 서버만 스스로 종료한다. 할당을 기다리는 빈 서버와 직접 띄운 서버는 종료하지 않는다.
+
+| 언제 | 어떻게 아는가 |
+|---|---|
+| 매치가 끝남 | Lyra는 결과 화면이 끝나면 다음 판을 하려고 맵을 다시 연다(`ULyraSystemStatics::PlayNextGame`). 맵이 다 열리면 불리는 엔진 이벤트 `FCoreUObjectDelegates::PostLoadMapWithWorld`를 받는다. 옮기는 도중에 종료하면 Lyra 코드에서 `Signal 11`로 죽으므로 다 열린 뒤에 요청한다 |
+| 60초 동안 아무도 없음 | 5초마다 접속한 플레이어 수를 본다. 모두 나간 경우와, 할당됐는데 아무도 들어오지 않은 경우를 함께 처리한다 |
+
+- `Shutdown()`은 요청만 한다. Agones가 서버를 지우면서 `SIGTERM`을 보내면 `LyraServer`가 종료하고, Fleet이 새 서버를 띄운다.
+- 60초는 맵을 읽고 접속하는 시간과, 끊겼다가 다시 접속하는 시간이다. 클라이언트가 갑자기 꺼지면 엔진이 끊김을 알아차리는 시간(`ConnectionTimeout`, 60초)이 더 걸린다.
+- Lyra는 플레이어가 없어도 매치를 시작하고, 봇끼리 점수를 채워 끝내기도 한다. 그러면 플레이어가 끝나 가는 매치에 할당되므로 Fleet에서 봇을 끈다(`?NumBots=0`).
+- 매치메이커가 시간 초과로 할당을 포기했는데 Agones에서는 할당된 서버도 이 규칙으로 정리된다.
 
 ### Agones 플러그인에서 고친 곳
 

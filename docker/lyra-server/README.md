@@ -35,17 +35,27 @@ docker build -t lyra-server:dev -f docker/lyra-server/Dockerfile "<패키징 폴
 
 ## 3. 실행 확인
 
-Agones가 Pod에 넣어 주는 SDK 서버를 먼저 띄우고, 데디서버가 그 컨테이너의 네트워크를 함께 쓰게 한다. 그러면 Pod 안에서처럼 `localhost:9358`로 SDK 서버를 부른다. 게임 포트는 네트워크를 가진 SDK 서버 컨테이너에서 연다.
+**접속:** 서버만 띄우고 클라이언트에서 `open 127.0.0.1:7777`로 접속한다.
 
 ```powershell
-docker run -d --rm --name lyra-sdk -p 127.0.0.1:7777:7777/udp us-docker.pkg.dev/agones-images/release/agones-sdk:1.42.0 --local --address=0.0.0.0
+docker run -d --rm --name lyra-server -p 127.0.0.1:7777:7777/udp lyra-server:dev
+```
+
+```powershell
+docker stop lyra-server
+```
+
+**Ready와 Health:** Agones가 Pod에 넣어 주는 SDK 서버를 먼저 띄우고, 데디서버가 그 컨테이너의 네트워크를 함께 쓰게 한다. 그러면 Pod 안에서처럼 `localhost:9358`로 SDK 서버를 부른다.
+
+```powershell
+docker run -d --rm --name lyra-sdk us-docker.pkg.dev/agones-images/release/agones-sdk:1.42.0 --local --address=0.0.0.0
 ```
 
 ```powershell
 docker run -d --rm --name lyra-server --network container:lyra-sdk lyra-server:dev
 ```
 
-`docker logs lyra-server`에 `LogLyraAgones: Ready sent (GameServer local)`이 보이면 클라이언트에서 `open 127.0.0.1:7777`로 접속한다. 끝나면 둘 다 멈춘다.
+`docker logs lyra-server`에 `LogLyraAgones: Ready sent (GameServer local)`이 보이면 된다. 이때는 클라이언트가 접속할 수 없다. SDK 서버에 연결된 서버는 매치 명단에 있는 플레이어만 받는데, 로컬에는 명단이 없다. 끝나면 둘 다 멈춘다.
 
 ```powershell
 docker stop lyra-server lyra-sdk

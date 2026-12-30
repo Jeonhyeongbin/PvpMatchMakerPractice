@@ -28,7 +28,7 @@
 설계를 검증하려고 C#(.NET 10)으로 만든 첫 버전. 티켓 큐, 매칭 엔진, Agones 할당, Direct/Quilkin 라우팅, Prometheus 지표.
 M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태그에 남아 있다.
 
-### M1. UE 연동 기초
+### M1. UE 연동 기초 ✅
 
 | 작업 | 완료 기준 |
 |---|---|
@@ -39,7 +39,8 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | minikube에서 접속 ✅ | 클라이언트의 매칭 버튼 → 게이트웨이 → 매치메이커 → Agones가 할당한 Lyra 서버에 접속. 클라이언트 두 개가 같은 서버에 들어가는 것 확인. 방법은 [배포 문서](../deploy/README.md) |
 | C-2. 할당 감지와 플레이어 명단 ✅ | 할당되면 서버가 알림을 받아 `matchmaker/players` 명단을 읽는 것을 minikube에서 확인 |
 | C-3. 플레이어 확인 ✅ | 명단에 없는 플레이어와 할당되기 전의 접속을 서버가 거부하는 것을 minikube에서 확인 |
-| C-4. Shutdown | 매치가 끝나거나 모두 나가면 Shutdown. 할당 뒤 일정 시간 안에 아무도 접속하지 않아도 스스로 Shutdown (매치메이커가 할당 시간 초과로 포기한 서버가 남지 않게) |
+| C-4. Shutdown ✅ | 매치가 끝나거나 60초 동안 아무도 없으면 서버가 스스로 종료하고 Fleet이 새 서버로 채우는 것을 minikube에서 확인. 할당 뒤 아무도 접속하지 않은 서버도 정리된다 (매치메이커가 할당 시간 초과로 포기한 서버가 남지 않게) |
+| C-5. 전체 확인 ✅ | [배포 문서](../deploy/README.md)대로 다시 올려, 매칭 → 접속 → 매치 종료(콘솔 명령 `Cheat PlayNextGame`) → 서버 교체 → 같은 클라이언트로 다시 매칭까지 한 번에 확인. 한 명만 나가면 서버가 남고, 모두 나가면 종료하는 것도 확인 |
 
 Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제 Agones에서 접속하는 것을 앞당기려고 C-2 이후는 Linux 이미지 다음에 한다.
 
@@ -116,7 +117,7 @@ Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제
 |---|---|
 | Lyra Fleet과 서비스 Helm 차트 | minikube에 한 번에 설치. 환경별 values 파일 |
 | FleetAutoscaler | 버퍼 정책으로 시작, 이후 웹훅 오토스케일러(Go)가 대기열 길이와 할당 속도로 목표 서버 수 계산 |
-| 서버 생명주기 검증 | 매치 종료 후 Shutdown, Fleet이 Ready 서버를 다시 채우는 과정 확인 |
+| 서버 생명주기 검증 ✅ | 매치 종료 후 Shutdown, Fleet이 Ready 서버를 다시 채우는 과정 확인. M1의 C-4, C-5에서 했다 |
 
 Lyra Fleet 매니페스트(`deploy/k8s/lyra-fleet.yaml`)는 M1에서 만들었다. 매치메이커의 실제 할당(`Allocated`)은 Lyra 서버로, 빈 서버가 없을 때(`UnAllocated`)는 Agones의 테스트 게임 서버(`simple-game-server`)로 minikube에서 확인했다.
 

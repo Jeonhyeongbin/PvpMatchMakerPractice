@@ -7,10 +7,19 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "GameModes/LyraExperienceManagerComponent.h"
-#include "HAL/PlatformMisc.h"
 #include "LyraAgonesLog.h"
+#include "TimerManager.h"
+#include "UObject/UObjectGlobals.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(LyraAgonesSubsystem)
+
+namespace
+{
+	constexpr float EmptyCheckIntervalSeconds = 5.0f;
+
+	/** 할당된 서버에 이 시간 동안 아무도 없으면 종료한다. 맵을 읽고 접속하는 시간과, 끊겼다가 다시 접속하는 시간을 준다. */
+	constexpr float EmptyTimeoutSeconds = 60.0f;
+}
 
 bool ULyraAgonesSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
@@ -27,17 +36,13 @@ void ULyraAgonesSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	// 이 시점에는 맵이 없다. 맵이 열려 GameState가 생기면 Experience 로드 완료를 기다린다.
 	FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &ThisClass::HandleWorldInitializedActors);
-
-	// Agones가 모든 게임 서버 컨테이너에 넣는 환경 변수. 개발 중에 직접 띄운 서버에는 없으므로 아무나 접속할 수 있다.
-	if (!FPlatformMisc::GetEnvironmentVariable(TEXT("AGONES_SDK_HTTP_PORT")).IsEmpty())
-	{
-		FGameModeEvents::OnGameModePreLoginEvent().AddUObject(this, &ThisClass::HandlePreLogin);
-	}
+	FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandleMapLoaded);
 }
 
 void ULyraAgonesSubsystem::Deinitialize()
 {
 	FGameModeEvents::OnGameModePreLoginEvent().RemoveAll(this);
+	FCoreUObjectDelegates::PostLoadMapWithWorld.RemoveAll(this);
 	FWorldDelegates::OnWorldInitializedActors.RemoveAll(this);
 
 	Super::Deinitialize();
@@ -75,6 +80,9 @@ void ULyraAgonesSubsystem::HandleConnected(const FGameServerResponse& GameServer
 {
 	UE_LOG(LogLyraAgones, Log, TEXT("Ready sent (GameServer %s)"), *GameServer.ObjectMeta.Name);
 
+	// 이제부터 명단에 있는 플레이어만 받는다. SDK 서버 없이 직접 띄운 서버는 여기까지 오지 않으므로 아무나 접속할 수 있다.
+	FGameModeEvents::OnGameModePreLoginEvent().AddUObject(this, &ThisClass::HandlePreLogin);
+
 	FGameServerDelegate OnChanged;
 	OnChanged.BindDynamic(this, &ThisClass::HandleGameServerChanged);
 	GetGameInstance()->GetSubsystem<UAgonesSubsystem>()->WatchGameServer(OnChanged);
@@ -96,6 +104,8 @@ void ULyraAgonesSubsystem::HandleGameServerChanged(const FGameServerResponse& Ga
 
 	UE_LOG(LogLyraAgones, Log, TEXT("Allocated for match %s, %d players: %s"),
 		*Annotations.FindRef(TEXT("matchmaker/match-id")), AllowedPlayers.Num(), *Players);
+
+	GetGameInstance()->GetTimerManager().SetTimer(EmptyCheckTimer, this, &ThisClass::CheckEmpty, EmptyCheckIntervalSeconds, true);
 }
 
 void ULyraAgonesSubsystem::HandlePreLogin(AGameModeBase* GameMode, const FUniqueNetIdRepl& NewPlayer, FString& ErrorMessage)
@@ -107,4 +117,36 @@ void ULyraAgonesSubsystem::HandlePreLogin(AGameModeBase* GameMode, const FUnique
 		UE_LOG(LogLyraAgones, Warning, TEXT("Rejected player %s: not in this match"), *PlayerId);
 		ErrorMessage = TEXT("You are not in this match.");
 	}
+}
+
+void ULyraAgonesSubsystem::HandleMapLoaded(UWorld* World)
+{
+	// 맵을 옮기기 시작할 때 요청하면, 옮기는 도중에 SIGTERM을 받아 Lyra 코드에서 Signal 11로 죽는다.
+	if (bAllocated)
+	{
+		RequestShutdown(TEXT("match ended"));
+	}
+}
+
+void ULyraAgonesSubsystem::CheckEmpty()
+{
+	// 데디서버의 PlayerController는 접속한 플레이어뿐이다. 봇은 AIController라 세지 않는다.
+	if (GetWorld()->GetNumPlayerControllers() > 0)
+	{
+		EmptySeconds = 0.0f;
+		return;
+	}
+
+	EmptySeconds += EmptyCheckIntervalSeconds;
+	if (EmptySeconds >= EmptyTimeoutSeconds)
+	{
+		// 타이머를 끄지 않는다. 요청이 실패해도 다음 검사 때 다시 보낸다.
+		RequestShutdown(TEXT("no players"));
+	}
+}
+
+void ULyraAgonesSubsystem::RequestShutdown(const TCHAR* Reason)
+{
+	UE_LOG(LogLyraAgones, Log, TEXT("Requesting shutdown: %s"), Reason);
+	GetGameInstance()->GetSubsystem<UAgonesSubsystem>()->Shutdown({}, {});
 }

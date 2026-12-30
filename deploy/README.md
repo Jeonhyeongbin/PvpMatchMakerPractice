@@ -52,6 +52,8 @@ kubectl apply -f deploy/k8s/matchmaker.yaml
 kubectl apply -f deploy/k8s/gateway.yaml
 ```
 
+minikube 안에서 기본 이미지를 받지 못하면(`ERROR: failed to solve`) PC에서 `docker build`로 만들고, 아래 Lyra 서버처럼 파일로 옮긴다. 이때도 명령은 성공한 것처럼 끝나므로 출력을 확인한다.
+
 PC에서 게이트웨이를 부르려면 포트를 연결해 둔다.
 
 ```powershell
@@ -78,11 +80,7 @@ docker exec minikube docker load -i /home/docker/lyra-server.tar
 
 서버가 `Ready`가 되면 `kubectl port-forward svc/gateway 8080:8080`을 켜 두고 Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`maxWait`) 뒤 매칭되어 같은 서버로 접속한다.
 
-아직 서버가 스스로 종료하지 않아서(M1의 C-4), 모두 나가도 `Allocated`로 남아 다음 매치에 쓰이지 않는다. 지우면 Fleet이 새 서버로 채운다.
-
-```powershell
-kubectl delete gameserver <이름>
-```
+매치가 끝나거나 60초 동안 아무도 없으면 서버가 스스로 종료하고, Fleet이 새 서버로 채운다.
 
 ### 참고
 

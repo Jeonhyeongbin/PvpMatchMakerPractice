@@ -17,7 +17,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | 영역 | 기술 | 상태 |
 |---|---|---|
 | 언어 | Go (백엔드 전체), C++ (UE) | 사용 중 |
-| 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game | 진행 중 |
+| 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game | 사용 중 |
 | API | gRPC / Protobuf (`grpc-go`), `buf`, `grpc-gateway` (HTTP/JSON), OpenAPI | M2 |
 | 백엔드 서비스 | 매치메이커, 세션 서비스 (Go) | 매치메이커 완료 |
 | 매칭 대기열 | Open Match 2 (om-core: 대기열과 매칭 호출, 매칭 규칙은 매치메이커 안의 MMF) | 사용 중 |
@@ -41,18 +41,18 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 │  └─ matchmaker/   매치메이커 (Go, gRPC)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
-├─ deploy/          Kubernetes 매니페스트(Redis, om-core, 매치메이커, 게이트웨이), om-core 이미지
+├─ deploy/          Kubernetes 매니페스트(Redis, om-core, 매치메이커, 게이트웨이, Lyra Fleet), om-core 이미지
 └─ docs/            아키텍처, 로드맵
 ```
 
-앞으로 `services/`에 세션 서비스, `tools/`에 웹훅 오토스케일러, `deploy/`에 Fleet·Helm 차트·Quilkin 설정이 들어온다.
+앞으로 `services/`에 세션 서비스, `tools/`에 웹훅 오토스케일러, `deploy/`에 Helm 차트·Quilkin 설정이 들어온다.
 
 ## 진행 상황
 
 | 마일스톤 | 내용 | 상태 |
 |---|---|---|
 | M0 | 매치메이커 v0 (티켓, 매칭, Agones 할당, Direct/Quilkin 라우팅). C#으로 만들었고 `v0-csharp` 태그에 보존 | ✅ 완료 |
-| M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | 🔄 데디서버 접속(에디터 서버), 클라이언트 매칭(버튼으로 참가, 자동 접속), 데디서버의 Agones Ready·Health, Linux 서버 이미지, minikube에서 Agones가 할당한 Lyra 서버에 접속 완료. 매칭된 플레이어만 접속 허용 완료. Shutdown이 남음 |
+| M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | ✅ 완료. minikube에서 매칭 버튼 → Agones 할당 → Lyra 서버 접속(매칭된 플레이어만) → 매치 종료 → 서버 교체 → 다시 매칭까지 확인 |
 | M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
 | M3 | Redis 상태 저장, Open Match 2 도입, 멱등 키, 장애 테스트 | 🔄 Redis 상태 저장, Open Match 2 연결(대기열과 매칭 호출) 완료 |
 | M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
