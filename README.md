@@ -19,9 +19,9 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | 언어 | Go (백엔드 전체), C++ (UE) | 사용 중 |
 | 게임 서버 / 클라이언트 | Unreal Engine 5 (소스 빌드), Lyra Starter Game | 사용 중 |
 | API | gRPC / Protobuf (`grpc-go`), `buf`, `grpc-gateway` (HTTP/JSON), OpenAPI | M2 |
-| 백엔드 서비스 | 매치메이커, 세션 서비스 (Go) | 매치메이커 완료 |
+| 백엔드 서비스 | 매치메이커, 전적 서비스 (Go) | 매치메이커 완료, 전적 서비스는 M4 |
 | 매칭 대기열 | Open Match 2 (om-core: 대기열과 매칭 호출, 매칭 규칙은 매치메이커 안의 MMF) | 사용 중 |
-| 데이터 | Redis (`go-redis`, Lua 스크립트, 티켓 상태), PostgreSQL (`pgx`, 세션·전적) | Redis 사용 중, PostgreSQL은 M4 |
+| 데이터 | Redis (`go-redis`, Lua 스크립트, 티켓 상태), PostgreSQL (`pgx`, 매치 결과와 전적) | Redis 사용 중, PostgreSQL은 M4 |
 | 오케스트레이션 | Kubernetes (minikube, `client-go`), Agones (할당, Fleet, FleetAutoscaler. 공식 Go 패키지와 UE 플러그인 사용) | 사용 중 |
 | 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
 | 관측 | OpenTelemetry, Prometheus, Grafana, Loki, Tempo, Alertmanager | M7 |
@@ -38,14 +38,15 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 ├─ gen/             proto에서 생성한 Go 코드와 OpenAPI 문서 (직접 고치지 않음)
 ├─ gateway/        API 게이트웨이 (Go): HTTP/JSON → gRPC, OpenAPI 문서와 Swagger UI, 요청 ID
 ├─ services/
-│  └─ matchmaker/   매치메이커 (Go, gRPC)
+│  ├─ matchmaker/   매치메이커 (Go, gRPC)
+│  └─ record/       전적 서비스 (Go, PostgreSQL. 만드는 중)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
 ├─ deploy/          Helm 차트(Redis, om-core, 매치메이커, 게이트웨이, Lyra Fleet과 FleetAutoscaler), om-core 이미지
 └─ docs/            아키텍처, 로드맵
 ```
 
-앞으로 `services/`에 세션 서비스, `deploy/`에 Quilkin 설정이 들어온다.
+앞으로 `deploy/`에 Quilkin 설정이 들어온다.
 
 ## 진행 상황
 
@@ -55,7 +56,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | ✅ 완료. minikube에서 매칭 버튼 → Agones 할당 → Lyra 서버 접속(매칭된 플레이어만) → 매치 종료 → 서버 교체 → 다시 매칭까지 확인 |
 | M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
 | M3 | Redis 상태 저장, Open Match 2 도입, 멱등 키, 장애 테스트 | 🔄 Redis 상태 저장, Open Match 2 연결(대기열과 매칭 호출) 완료 |
-| M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
+| M4 | 전적 서비스와 PostgreSQL, 데디서버의 매치 결과 보고 | 🔄 결과 저장과 전적 조회 완료 |
 | M5 | Helm 배포, Lyra Fleet, 게임 서버 수 자동 조절(FleetAutoscaler) | ✅ 완료. minikube에 `helm install` 한 번으로 설치하고, 서버가 2~5대로 자동 조절되는 것까지 확인 |
 | M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
 | M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |

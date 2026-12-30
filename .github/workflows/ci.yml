@@ -23,6 +23,14 @@ jobs:
   go:
     name: Go 빌드·검사·테스트
     runs-on: ubuntu-latest
+    services:
+      # 전적 서비스의 통합 테스트가 쓰는 DB. 포트는 테스트의 기본값과 같다.
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["55432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@v5
 
@@ -48,6 +56,9 @@ jobs:
       # Windows 개발 PC에는 cgo용 gcc가 없어서 경합 탐지기는 여기서 돌린다.
       - name: 테스트 (경합 탐지)
         run: go test -race -count=1 -v ./...
+
+      - name: 전적 서비스 통합 테스트 (PostgreSQL)
+        run: go test -race -count=1 -v -tags integration ./services/record/...
 
   proto:
     name: proto 검사와 생성 코드 확인

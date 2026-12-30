@@ -47,6 +47,8 @@ services/matchmaker/           Go 매치메이커
   internal/server/             gRPC 핸들러와 오류 변환, 헬스·지표 HTTP
   internal/openmatch/          om-core 대기열(Queue)과 MMF 서버
   internal/config/, metrics/   YAML 설정, Prometheus 지표
+services/record/               전적 서비스(만드는 중)
+  internal/record/             매치 결과 저장과 전적 조회(Store, PostgreSQL). schema.sql을 시작할 때 실행한다
 docker/lyra-server/            Lyra 데디서버 이미지: 패키징 결과를 복사만 한다. 패키징·빌드·확인 방법은 그 폴더의 README
 unreal/Plugins/                LyraAgones(데디서버), LyraMatchmaking(클라이언트), ThirdParty/Agones(공식 UE 플러그인)
 deploy/                        배포
@@ -120,4 +122,5 @@ buf lint && buf generate
 - M5 완료: FleetAutoscaler(Buffer 정책) 완료. `deploy/chart/templates/lyra-fleetautoscaler.yaml`이 빈 서버 2대를 남기고 전체 5대까지 조절한다(Agones가 30초마다 확인). Go 코드 변경은 없다. minikube에서 24명이 세 매치를 요청해 서버가 5대까지 늘고, 할당된 서버들이 종료하면(접속한 플레이어가 없어서) 2대로 돌아오는 것을 확인했다.
 - 웹훅 오토스케일러는 만들지 않기로 했다. Buffer 정책만으로 충분하다(이유는 로드맵의 M5).
 - Helm 차트(`deploy/chart`)로 `helm install lyra deploy/chart` 한 번에 설치한다. Fleet에는 `replicas`를 적지 않는다(FleetAutoscaler가 채우는 값이라, 적으면 서버 수가 바뀐 뒤 `helm upgrade`가 충돌 오류로 실패한다. 직접 확인했다).
-- 다음: M4(세션 서비스와 DB)나 M6(Quilkin) 가운데 고른다. 개발용 인증은 실제 가입·로그인과 함께 하기로 미뤘다.
+- M4 진행 중(세션 서비스를 전적 서비스로 줄였다. 이유는 로드맵의 M4). 1단계 완료: `services/record`의 `Store`가 매치 결과를 PostgreSQL에 저장하고 전적을 조회한다. 같은 매치는 `match_id` 기본 키로 한 번만 저장한다. 하는 일이 거의 SQL이라 실제 PostgreSQL이 필요한 통합 테스트만 있고(`integration` 태그, 방법은 테스트 파일 머리말), CI에서도 돈다. 마이그레이션 도구는 쓰지 않는다.
+- 다음: M4 2단계(gRPC 계약 `record.v1`과 게이트웨이 연결). 그 뒤 3단계 데디서버의 결과 보고, 4단계 배포와 전체 확인. 개발용 인증은 실제 가입·로그인과 함께 하기로 미뤘다.

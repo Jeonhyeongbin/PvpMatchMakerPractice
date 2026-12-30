@@ -8,11 +8,11 @@
 [UE 클라이언트] ─HTTP/JSON─▶ [API 게이트웨이 (Go)] ─gRPC─▶ [매치메이커 (Go)]
       │                       │  OpenAPI 문서                 ├─ Redis (티켓 상태), om-core (대기열·매칭)
       │                       │                               └─ Agones 할당 (GameServerAllocation)
-      │                       └─gRPC─▶ [세션 서비스 (Go)] ── PostgreSQL
+      │                       └─gRPC─▶ [전적 서비스 (Go)] ── PostgreSQL
       │
       └─UDP + 토큰─▶ [Quilkin] ─▶ [Lyra 데디서버 Fleet] ── Agones
-                                       │  매치 시작·종료 보고 (멱등 키)
-                                       └──────────▶ 게이트웨이 내부 라우트 → 세션 서비스
+                                       │  매치 결과 보고 (같은 매치는 한 번만 저장)
+                                       └──────────▶ 게이트웨이 → 전적 서비스
 
 [OpenTelemetry Collector] ─▶ Prometheus · Loki · Tempo ─▶ Grafana · Alertmanager
 ```
@@ -48,7 +48,7 @@ Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제
 
 | 작업 | 완료 기준 |
 |---|---|
-| `proto/` 계약 정의 | `matchmaking.v1`, `session.v1`(M4). `buf lint`, `buf breaking`을 CI에서 실행 |
+| `proto/` 계약 정의 | `matchmaking.v1`, `record.v1`(M4). `buf lint`, `buf breaking`을 CI에서 실행 |
 | 매치메이커를 Go gRPC 서비스로 재작성 | `grpc-go`로 구현. 티켓 상태 전이, 큐 규칙, 할당 실패 처리는 v0 설계를 그대로 옮기고, 테스트 32개를 테이블 테스트로 이전. Agones 할당은 `client-go`. 헬스 체크는 gRPC Health Checking Protocol |
 | Go API 게이트웨이 | `grpc-gateway`로 HTTP/JSON 라우트 생성, OpenAPI 문서와 Swagger UI 제공, 요청 ID 전파 ✅. 플레이어 JWT 검증은 개발용 인증과 함께 |
 | 개발용 인증 | 게이트웨이가 검증할 플레이어 토큰 발급(개발용 로그인). 매칭 API는 토큰의 플레이어 ID만 신뢰. 티켓 ID는 om-core가 만든 값(밀리초 시각-순번)이라 짐작할 수 있으므로, `GetTicket`·`CancelTicket`은 티켓 주인만 부를 수 있게 막는다 |
@@ -102,14 +102,18 @@ Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제
 
 4단계(리더 선출과 결합, 직접 구현과 OM2를 비교하는 ADR)는 하지 않기로 했다. 리더 선출이 필요 없는 이유는 M3 절에, 비교한 내용은 이 절의 목록에 있다.
 
-### M4. 세션 서비스와 DB
+### M4. 전적 서비스와 DB
+
+매치가 끝나면 Lyra 서버가 결과를 한 번 보내고, 전적 서비스가 PostgreSQL에 저장한다. 끝까지 진행한 매치만 기록한다.
 
 | 작업 | 완료 기준 |
 |---|---|
-| 세션 서비스 (Go, gRPC) | 매치 생성·시작·종료, 플레이어별 전적 조회 |
-| PostgreSQL 스키마와 마이그레이션 (`pgx`, `goose`) | 매치, 참가자, 결과 테이블. 인덱스와 트랜잭션 경계를 ADR로 설명 |
-| 데디서버의 매치 이벤트 보고 | 매치 시작·종료를 게이트웨이 내부 라우트로 전송. `(match_id, 이벤트 번호)` 멱등 처리로 중복 보고에도 결과는 한 번만 반영 |
-| 매치메이커 연동 | 할당 성공 시 세션 생성. 서비스 간 호출 실패 시 보상 처리 |
+| 1. 결과 저장과 전적 조회 (Go, PostgreSQL) ✅ | 테이블은 매치와 매치별 플레이어 결과 2개. 같은 매치가 여러 번 와도 한 번만 저장. 실제 PostgreSQL로 테스트 |
+| 2. gRPC 계약과 게이트웨이 연결 | `/docs`에서 결과 저장과 전적 조회를 불러 볼 수 있음 |
+| 3. 데디서버의 결과 보고 | 매치가 끝나면 플레이어별 처치·죽음·승패를 보내고, 그 뒤에 종료 |
+| 4. 배포와 전체 확인 | Helm 차트에 PostgreSQL과 전적 서비스 추가. minikube에서 매치부터 전적 조회까지 확인 |
+
+매치메이커가 할당할 때 미리 기록하는 것과 매치 시작 보고는 하지 않는다. Lyra 서버가 매치 ID와 플레이어 명단을 할당 때 이미 받으므로 끝날 때 한 번에 보내면 된다. 서비스 간 호출이 없으니 실패했을 때 되돌리는 처리도 필요 없다.
 
 ### M5. Kubernetes 배포와 스케일링 ✅
 
