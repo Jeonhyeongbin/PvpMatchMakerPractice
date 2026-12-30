@@ -21,3 +21,5 @@ plugins:
   - local: ["go", "run", "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v2.34.0"]
     out: gen/openapi
     opt: allow_merge=true,merge_file_name=api
+    # 기본값은 폴더마다 따로 실행한다. 문서는 서비스 모두를 하나로 합쳐야 하므로 한 번에 실행한다.
+    strategy: all

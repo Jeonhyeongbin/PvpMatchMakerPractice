@@ -1,6 +1,6 @@
-// gateway는 클라이언트의 HTTP/JSON 요청을 받아 매치메이커 gRPC로 넘기는 API 게이트웨이다.
+// gateway는 HTTP/JSON 요청을 받아 매치메이커와 전적 서비스의 gRPC로 넘기는 API 게이트웨이다.
 //
-//	go run ./gateway/cmd/gateway -matchmaker 127.0.0.1:9090
+//	go run ./gateway/cmd/gateway -matchmaker 127.0.0.1:9090 -record 127.0.0.1:9091
 package main
 
 import (
@@ -26,6 +26,7 @@ const shutdownTimeout = 10 * time.Second
 type config struct {
 	addr           string
 	matchmaker     string
+	record         string
 	requestTimeout time.Duration
 }
 
@@ -33,7 +34,8 @@ func main() {
 	var cfg config
 	flag.StringVar(&cfg.addr, "addr", envOr("GATEWAY_ADDR", ":8080"), "HTTP listen address (env GATEWAY_ADDR)")
 	flag.StringVar(&cfg.matchmaker, "matchmaker", envOr("MATCHMAKER_ADDR", "127.0.0.1:9090"), "matchmaker gRPC address (env MATCHMAKER_ADDR)")
-	flag.DurationVar(&cfg.requestTimeout, "request-timeout", 5*time.Second, "max time to wait for one matchmaker call")
+	flag.StringVar(&cfg.record, "record", envOr("RECORD_ADDR", "127.0.0.1:9091"), "record service gRPC address (env RECORD_ADDR)")
+	flag.DurationVar(&cfg.requestTimeout, "request-timeout", 5*time.Second, "max time to wait for one gRPC call")
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -48,16 +50,22 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config, log *slog.Logger) error {
-	// 매치메이커는 같은 클러스터 안에만 있고 외부에 노출하지 않으므로 평문 gRPC로 부른다.
+	// 두 서비스는 같은 클러스터 안에만 있고 외부에 노출하지 않으므로 평문 gRPC로 부른다.
 	// 클러스터 안의 다른 Pod까지 막아야 하면 NetworkPolicy나 서비스 메시의 mTLS를 붙인다.
-	// grpc.NewClient는 바로 연결하지 않고, 첫 호출 때 연결한다. 매치메이커가 늦게 떠도 게이트웨이는 먼저 뜰 수 있다.
-	conn, err := grpc.NewClient(cfg.matchmaker, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	// grpc.NewClient는 바로 연결하지 않고, 첫 호출 때 연결한다. 서비스가 늦게 떠도 게이트웨이는 먼저 뜰 수 있다.
+	plaintext := grpc.WithTransportCredentials(insecure.NewCredentials())
+	matchmaker, err := grpc.NewClient(cfg.matchmaker, plaintext)
 	if err != nil {
 		return fmt.Errorf("matchmaker client: %w", err)
 	}
-	defer conn.Close()
+	defer matchmaker.Close()
+	record, err := grpc.NewClient(cfg.record, plaintext)
+	if err != nil {
+		return fmt.Errorf("record client: %w", err)
+	}
+	defer record.Close()
 
-	handler, err := gateway.New(ctx, conn, gateway.Options{RequestTimeout: cfg.requestTimeout, Log: log})
+	handler, err := gateway.New(ctx, matchmaker, record, gateway.Options{RequestTimeout: cfg.requestTimeout, Log: log})
 	if err != nil {
 		return err
 	}
@@ -73,7 +81,7 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 			errc <- err
 		}
 	}()
-	log.Info("gateway started", "addr", cfg.addr, "matchmaker", cfg.matchmaker, "request_timeout", cfg.requestTimeout.String())
+	log.Info("gateway started", "addr", cfg.addr, "matchmaker", cfg.matchmaker, "record", cfg.record, "request_timeout", cfg.requestTimeout.String())
 
 	select {
 	case <-ctx.Done():

@@ -7,6 +7,8 @@ flowchart TB
   C["Lyra 클라이언트 (UE5)<br/>LyraMatchmaking"]
   GW["API 게이트웨이 (Go)"]
   MM["매치메이커 (Go)"]
+  RS["전적 서비스 (Go)"]
+  PG[("PostgreSQL<br/>매치 결과")]
   R[("Redis<br/>티켓 상태")]
   OM["om-core (Open Match 2)<br/>매칭 대기열"]
   AG["Agones<br/>Fleet · GameServer"]
@@ -16,6 +18,9 @@ flowchart TB
 
   C -->|"① HTTP/JSON: 티켓 생성 · 폴링"| GW
   GW -->|gRPC| MM
+  GW -->|gRPC| RS
+  RS --> PG
+  DS -.->|"매치 결과 (HTTP/JSON, 만드는 중)"| GW
   MM -->|"티켓 상태 (Lua)"| R
   MM -->|"gRPC: 티켓 등록 · 매치 요청"| OM
   OM -->|"gRPC: MMF 호출"| MM
@@ -30,7 +35,8 @@ flowchart TB
 - ①: 클라이언트는 티켓을 만든 뒤 폴링하다가 `MATCHED`가 되면 접속 정보(`host`, `port`, `routingToken`)를 받는다.
 - 매치메이커는 티켓 상태(상태, 접속 정보, 마지막 조회 시각)를 Redis에 두고, 매칭 대기열은 om-core에 둔다. 매칭 루프가 om-core에 매치를 요청하면, om-core가 대기 티켓을 모아 매치메이커의 MMF 서버(`FIFOMatch`)를 불러 매치를 받아 온다.
 - ③④: 게임 패킷은 매치메이커를 거치지 않는다. 클라이언트가 Quilkin으로 보내고, Quilkin이 토큰을 보고 해당 데디서버로 넘긴다.
-- 점선은 데이터 경로가 아닌 설정·관측 경로다. Quilkin은 Agones의 GameServer 어노테이션에서 토큰과 서버 주소의 매핑을 받는다.
+- 매치가 끝나면 데디서버가 결과를 게이트웨이로 보내고, 전적 서비스가 PostgreSQL에 저장한다. 데디서버가 보내는 부분은 M4에서 만드는 중이다.
+- 나머지 점선은 데이터 경로가 아닌 설정·관측 경로다. Quilkin은 Agones의 GameServer 어노테이션에서 토큰과 서버 주소의 매핑을 받는다.
 
 매치메이커의 폴더 구성은 [매치메이커 README](../services/matchmaker/README.md#구조)에 있고, 내부 구조와 요청 흐름은 [matchmaker-architecture.html](matchmaker-architecture.html)에 그림과 함께 자세히 있다(내려받아 브라우저로 연다).
 
@@ -38,8 +44,9 @@ flowchart TB
 
 | 구성 요소 | 위치 | 책임 |
 |---|---|---|
-| API 게이트웨이 | `gateway/` | 클라이언트 HTTP/JSON 요청을 gRPC로 변환, 요청 ID 전파, OpenAPI 문서와 Swagger UI. 인증은 M2 다음 작업 |
+| API 게이트웨이 | `gateway/` | 클라이언트와 데디서버의 HTTP/JSON 요청을 gRPC로 변환, 요청 ID 전파, OpenAPI 문서와 Swagger UI. 인증은 M2 다음 작업 |
 | 매치메이커 | `services/matchmaker/` | 티켓 상태 관리, om-core에 티켓 등록과 매치 요청(디렉터), 매칭 규칙(MMF 서버), Agones 할당 요청, 플레이어별 라우팅 토큰 발급. API 계약은 `proto/matchmaking/v1` |
+| 전적 서비스 | `services/record/` | 매치 결과를 PostgreSQL에 저장(같은 매치는 한 번만), 플레이어 전적 조회. API 계약은 `proto/record/v1` |
 | Redis | `deploy/chart/templates/redis.yaml` | 티켓 상태(`mm:ticket:{id}`)와 플레이어별 진행 중 티켓(`mm:player:{playerId}`). 상태 전이는 Lua 스크립트로 원자적으로 |
 | om-core (Open Match 2) | `deploy/chart/templates/om-core.yaml` | 매칭 대기열. 켜진 티켓을 게임 모드별로 모아 MMF에 넘기고, 매치에 든 티켓은 끈다. 대기 시간이 지난 티켓은 지운다 |
 | LyraMatchmaking | `unreal/Plugins/LyraMatchmaking` | 클라이언트에서 매치메이커 호출, 배정된 주소로 `ClientTravel`, 패킷에 토큰 추가 |

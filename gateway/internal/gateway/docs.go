@@ -16,7 +16,7 @@ const docsPage = `<!doctype html>
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <title>Matchmaking API</title>
+  <title>Lyra API</title>
   <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
 </head>
 <body>

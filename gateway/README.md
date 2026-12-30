@@ -1,17 +1,18 @@
 # API 게이트웨이 (Go)
 
-UE 클라이언트의 HTTP/JSON 요청을 받아 매치메이커 gRPC로 넘긴다. 클라이언트가 gRPC 라이브러리를 붙이지 않아도 되게 하려고 둔다.
+클라이언트와 데디서버(UE)의 HTTP/JSON 요청을 받아 매치메이커와 전적 서비스의 gRPC로 넘긴다. UE에 gRPC 라이브러리를 붙이지 않아도 되게 하려고 둔다.
 
 ```
-[UE 클라이언트] ─HTTP/JSON─▶ [게이트웨이 :8080] ─gRPC─▶ [매치메이커 :9090]
+[UE] ─HTTP/JSON─▶ [게이트웨이 :8080] ─gRPC─▶ [매치메이커 :9090]
+                                     └─gRPC─▶ [전적 서비스 :9091]
 ```
 
-- 라우트는 직접 짜지 않는다. [matchmaking.proto](../proto/matchmaking/v1/matchmaking.proto)의 `google.api.http` 주석에서 `buf generate`가 만든 코드(`gen/go/matchmaking/v1/matchmaking.pb.gw.go`)를 연결한다. proto에 RPC를 추가하면 라우트도 함께 생긴다.
+- 라우트는 직접 짜지 않는다. [matchmaking.proto](../proto/matchmaking/v1/matchmaking.proto)와 [record.proto](../proto/record/v1/record.proto)의 `google.api.http` 주석에서 `buf generate`가 만든 코드(`gen/go/**/*.pb.gw.go`)를 연결한다. proto에 RPC를 추가하면 라우트도 함께 생긴다.
 - gRPC 오류 코드는 HTTP 상태로 바뀐다. 표는 [매치메이커 README의 오류 규칙](../services/matchmaker/README.md#오류-규칙)을 따른다.
 
 ## 실행
 
-매치메이커를 먼저 띄운 뒤 실행한다.
+매치메이커를 먼저 띄운 뒤 실행한다. [전적 서비스](../services/record/README.md#실행)는 없어도 되고, 없으면 전적 API만 `503`이 된다.
 
 ```powershell
 go run ./services/matchmaker/cmd/matchmaker -config services/matchmaker/config/matchmaker.yaml
@@ -24,7 +25,8 @@ go run ./gateway/cmd/gateway
 |---|---|---|---|
 | `-addr` | `GATEWAY_ADDR` | `:8080` | HTTP 주소 |
 | `-matchmaker` | `MATCHMAKER_ADDR` | `127.0.0.1:9090` | 매치메이커 gRPC 주소 |
-| `-request-timeout` | | `5s` | 매치메이커 호출 한 번을 기다리는 최대 시간. 넘으면 `504` |
+| `-record` | `RECORD_ADDR` | `127.0.0.1:9091` | 전적 서비스 gRPC 주소 |
+| `-request-timeout` | | `5s` | gRPC 호출 한 번을 기다리는 최대 시간. 넘으면 `504` |
 
 ## Kubernetes에 올리기
 
@@ -44,10 +46,12 @@ kubectl port-forward svc/gateway 8080:8080
 | `POST /v1/tickets` | 대기열 참가. 본문 `{"playerId":"p1","gameMode":"elimination"}` |
 | `GET /v1/tickets/{ticketId}` | 티켓 조회. 이 조회가 하트비트다 |
 | `DELETE /v1/tickets/{ticketId}` | 취소 (멱등) |
+| `POST /v1/matches` | 매치 결과 저장 (멱등). 데디서버가 부른다 |
+| `GET /v1/players/{playerId}/stats` | 플레이어 전적 조회 |
 | `GET /docs` | Swagger UI. 브라우저에서 바로 요청을 보내 볼 수 있다 |
 | `GET /openapi.json` | proto에서 생성한 OpenAPI 문서 |
 | `GET /healthz` | 게이트웨이 프로세스가 살아 있으면 `200` (livenessProbe용) |
-| `GET /readyz` | 매치메이커의 gRPC 헬스 체크까지 통과하면 `200`, 아니면 `503` (readinessProbe용) |
+| `GET /readyz` | 매치메이커의 gRPC 헬스 체크까지 통과하면 `200`, 아니면 `503` (readinessProbe용). 전적 서비스는 보지 않는다. 없어도 매칭은 되기 때문이다 |
 
 호출 순서와 오류 처리 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다.
 
@@ -72,7 +76,7 @@ curl.exe -s -X POST http://127.0.0.1:8080/v1/tickets -H "X-Request-Id: demo-001"
 ## 요청 ID
 
 - 클라이언트가 `X-Request-Id`를 보내면 그 값을, 없거나 형식이 이상하면(영문·숫자·`._-` 1~64자가 아니면) 새로 만든 값을 쓴다.
-- 응답 헤더 `X-Request-Id`로 돌려주고, gRPC 메타데이터 `x-request-id`로 매치메이커에 넘긴다.
+- 응답 헤더 `X-Request-Id`로 돌려주고, gRPC 메타데이터 `x-request-id`로 뒤쪽 서비스에 넘긴다.
 - 게이트웨이와 매치메이커 로그에 같은 `request_id`가 찍혀 한 요청을 두 서비스에서 이어 볼 수 있다.
 
 ```
@@ -86,7 +90,7 @@ curl.exe -s -X POST http://127.0.0.1:8080/v1/tickets -H "X-Request-Id: demo-001"
 
 ```
 gateway/
-├─ cmd/gateway/       진입점: 플래그, 매치메이커 gRPC 연결, HTTP 서버, 정상 종료
+├─ cmd/gateway/       진입점: 플래그, gRPC 연결, HTTP 서버, 정상 종료
 └─ internal/gateway/  라우트 연결, 요청 ID·접근 로그·시간 제한 미들웨어, 문서, 헬스 체크
 ```
 
@@ -96,11 +100,11 @@ gateway/
 go test ./gateway/...
 ```
 
-- 가짜 매치메이커 gRPC 서버를 메모리 연결(`bufconn`)로 띄우고 실제 HTTP 요청을 보낸다. 게이트웨이는 매치메이커의 `internal` 패키지를 import할 수 없어서, 생성된 gRPC 인터페이스(계약)만으로 시험한다.
+- 가짜 매치메이커와 가짜 전적 서비스를 메모리 연결(`bufconn`)로 띄우고 실제 HTTP 요청을 보낸다. 게이트웨이는 다른 서비스의 `internal` 패키지를 import할 수 없어서, 생성된 gRPC 인터페이스(계약)만으로 시험한다.
 - 라우트와 경로 파라미터, 오류 코드 → HTTP 상태, 409의 `existing_ticket_id` 유지, 요청 ID 전달과 교체, 시간 초과 시 `504`, 문서, `/readyz`를 확인한다.
 - `cmd/gateway`의 테스트는 오류 상세 타입(`google.rpc.ErrorInfo`, `BadRequest`)이 바이너리에 등록됐는지 확인한다. 빠지면 409·400이 `500 failed to marshal error message`가 된다.
 
 ## 남은 작업
 
-- 개발용 인증: 플레이어 JWT 검증, 매칭 API는 토큰의 플레이어 ID만 신뢰 (M2)
+- 개발용 인증: 플레이어 JWT 검증, 매칭 API는 토큰의 플레이어 ID만 신뢰. 매치 결과 저장은 게임 서버만 (M2)
 - OpenAPI 문서의 제목·버전과 상태 코드별 오류 응답 (`protoc-gen-openapiv2` 옵션)

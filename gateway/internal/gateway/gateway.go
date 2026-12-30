@@ -1,7 +1,7 @@
-// Package gateway는 클라이언트(UE)의 HTTP/JSON 요청을 매치메이커 gRPC 호출로 바꾼다.
+// Package gateway는 클라이언트와 게임 서버(UE)의 HTTP/JSON 요청을 매치메이커와 전적 서비스의 gRPC 호출로 바꾼다.
 //
 // 라우트(POST /v1/tickets 등)는 직접 짜지 않는다. proto의 google.api.http 주석으로 생성된
-// matchmaking.pb.gw.go가 만들고, 이 패키지는 그 앞뒤에 요청 ID, 접근 로그, 시간 제한,
+// *.pb.gw.go가 만들고, 이 패키지는 그 앞뒤에 요청 ID, 접근 로그, 시간 제한,
 // 문서와 헬스 체크를 붙인다.
 package gateway
 
@@ -20,23 +20,24 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	matchmakingv1 "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/matchmaking/v1"
+	recordv1 "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/record/v1"
 )
 
 // Options는 게이트웨이 동작 설정이다.
 type Options struct {
-	// 매치메이커 호출 한 번을 기다리는 최대 시간. 넘으면 504 Gateway Timeout.
+	// gRPC 호출 한 번을 기다리는 최대 시간. 넘으면 504 Gateway Timeout.
 	RequestTimeout time.Duration
 	Log            *slog.Logger
 }
 
-// New는 게이트웨이 전체 HTTP 핸들러를 만든다. conn은 매치메이커 gRPC 연결이다.
+// New는 게이트웨이 전체 HTTP 핸들러를 만든다. matchmaker와 record는 각 서비스의 gRPC 연결이다.
 //
-//	/v1/...          매칭 API (생성 코드가 gRPC로 바꿔 호출)
+//	/v1/...          매칭과 전적 API (생성 코드가 gRPC로 바꿔 호출)
 //	/openapi.json    OpenAPI 문서
 //	/docs            Swagger UI
 //	/healthz         게이트웨이 프로세스가 살아 있는지
-//	/readyz          매치메이커까지 연결되는지
-func New(ctx context.Context, conn *grpc.ClientConn, opts Options) (http.Handler, error) {
+//	/readyz          매치메이커까지 연결되는지 (전적 서비스가 없어도 매칭은 되므로 보지 않는다)
+func New(ctx context.Context, matchmaker, record *grpc.ClientConn, opts Options) (http.Handler, error) {
 	if opts.RequestTimeout <= 0 {
 		return nil, fmt.Errorf("gateway: RequestTimeout must be positive")
 	}
@@ -44,14 +45,17 @@ func New(ctx context.Context, conn *grpc.ClientConn, opts Options) (http.Handler
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
 
-	// 1) 매치메이커 API: 생성된 grpc-gateway 라우트에 시간 제한을 씌운다.
+	// 1) 서비스 API: 생성된 grpc-gateway 라우트에 시간 제한을 씌운다.
 	// gRPC 오류 코드는 기본 규칙으로 HTTP 상태가 된다
 	// (ALREADY_EXISTS → 409, NOT_FOUND → 404, DEADLINE_EXCEEDED → 504 ...).
 	api := runtime.NewServeMux(
 		runtime.WithMetadata(forwardRequestID),
 	)
-	if err := matchmakingv1.RegisterMatchmakingServiceHandler(ctx, api, conn); err != nil {
+	if err := matchmakingv1.RegisterMatchmakingServiceHandler(ctx, api, matchmaker); err != nil {
 		return nil, fmt.Errorf("register matchmaking routes: %w", err)
+	}
+	if err := recordv1.RegisterRecordServiceHandler(ctx, api, record); err != nil {
+		return nil, fmt.Errorf("register record routes: %w", err)
 	}
 	var apiHandler http.Handler = api
 	apiHandler = withTimeout(apiHandler, opts.RequestTimeout)
@@ -64,7 +68,7 @@ func New(ctx context.Context, conn *grpc.ClientConn, opts Options) (http.Handler
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeText(w, http.StatusOK, "ok")
 	})
-	mux.HandleFunc("GET /readyz", readyz(healthpb.NewHealthClient(conn)))
+	mux.HandleFunc("GET /readyz", readyz(healthpb.NewHealthClient(matchmaker)))
 
 	// 3) 모든 요청에 공통으로 씌운다. 아래에 쓴 것일수록 바깥이라 먼저 실행된다.
 	//    요청이 들어오면: withRequestID → withAccessLog → mux

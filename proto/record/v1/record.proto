@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package record.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/record/v1;recordv1";
+
+// 끝난 매치의 결과를 저장하고 플레이어의 전적을 조회하는 서비스.
+//
+// 오류 규칙 (gRPC 상태 → 게이트웨이 HTTP 상태):
+// - INVALID_ARGUMENT (400): 필요한 값이 없거나 잘못됨.
+// - INTERNAL (500): 저장소 오류. 결과를 다시 보내도 된다.
+service RecordService {
+  // 매치 결과를 저장한다. 게임 서버가 매치가 끝날 때 한 번 부른다.
+  // 멱등하다: 같은 match_id를 다시 보내면 처음 저장한 결과를 그대로 두고 성공한다.
+  rpc SaveMatch(SaveMatchRequest) returns (SaveMatchResponse) {
+    option (google.api.http) = {
+      post: "/v1/matches"
+      body: "*"
+    };
+  }
+
+  // 플레이어의 모든 매치를 더한 전적. 기록이 없는 플레이어는 모두 0이다.
+  rpc GetPlayerStats(GetPlayerStatsRequest) returns (GetPlayerStatsResponse) {
+    option (google.api.http) = {get: "/v1/players/{player_id}/stats"};
+  }
+}
+
+// 매치 하나에서 플레이어 한 명이 낸 결과.
+message PlayerResult {
+  // 매칭할 때 쓴 플레이어 ID.
+  string player_id = 1;
+  bool won = 2;
+  int32 eliminations = 3;
+  int32 deaths = 4;
+}
+
+message SaveMatchRequest {
+  // 매치메이커가 할당할 때 만든 값.
+  string match_id = 1;
+  string game_mode = 2;
+  repeated PlayerResult players = 3;
+}
+
+message SaveMatchResponse {}
+
+message GetPlayerStatsRequest {
+  string player_id = 1;
+}
+
+message GetPlayerStatsResponse {
+  int32 matches = 1;
+  int32 wins = 2;
+  int32 eliminations = 3;
+  int32 deaths = 4;
+}

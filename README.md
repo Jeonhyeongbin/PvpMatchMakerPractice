@@ -34,12 +34,12 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 ├─ .github/         CI (GitHub Actions): gofmt, vet, go test -race, buf lint·breaking, 생성 코드 확인
 ├─ go.mod           Go 모듈 하나로 서비스와 게이트웨이를 관리
 ├─ buf.yaml         proto lint·호환성 검사, buf.gen.yaml은 코드 생성 설정
-├─ proto/           Protobuf 계약 (현재 matchmaking.v1)
+├─ proto/           Protobuf 계약 (matchmaking.v1, record.v1)
 ├─ gen/             proto에서 생성한 Go 코드와 OpenAPI 문서 (직접 고치지 않음)
 ├─ gateway/        API 게이트웨이 (Go): HTTP/JSON → gRPC, OpenAPI 문서와 Swagger UI, 요청 ID
 ├─ services/
 │  ├─ matchmaker/   매치메이커 (Go, gRPC)
-│  └─ record/       전적 서비스 (Go, PostgreSQL. 만드는 중)
+│  └─ record/       전적 서비스 (Go, gRPC, PostgreSQL. 만드는 중)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
 ├─ deploy/          Helm 차트(Redis, om-core, 매치메이커, 게이트웨이, Lyra Fleet과 FleetAutoscaler), om-core 이미지
@@ -56,7 +56,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | ✅ 완료. minikube에서 매칭 버튼 → Agones 할당 → Lyra 서버 접속(매칭된 플레이어만) → 매치 종료 → 서버 교체 → 다시 매칭까지 확인 |
 | M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
 | M3 | Redis 상태 저장, Open Match 2 도입, 멱등 키, 장애 테스트 | 🔄 Redis 상태 저장, Open Match 2 연결(대기열과 매칭 호출) 완료 |
-| M4 | 전적 서비스와 PostgreSQL, 데디서버의 매치 결과 보고 | 🔄 결과 저장과 전적 조회 완료 |
+| M4 | 전적 서비스와 PostgreSQL, 데디서버의 매치 결과 보고 | 🔄 전적 서비스와 게이트웨이 연결 완료. 데디서버의 결과 보고와 배포 남음 |
 | M5 | Helm 배포, Lyra Fleet, 게임 서버 수 자동 조절(FleetAutoscaler) | ✅ 완료. minikube에 `helm install` 한 번으로 설치하고, 서버가 2~5대로 자동 조절되는 것까지 확인 |
 | M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
 | M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |
@@ -78,7 +78,7 @@ go run ./gateway/cmd/gateway
 ```
 
 브라우저에서 `http://127.0.0.1:8080/docs`를 열면 Swagger UI로 API를 바로 호출해 볼 수 있다.
-gRPC API와 설정은 [services/matchmaker/README.md](services/matchmaker/README.md), HTTP API는 [gateway/README.md](gateway/README.md), UE 플러그인 적용 방법은 [unreal/README.md](unreal/README.md)를 참고.
+gRPC API와 설정은 [services/matchmaker/README.md](services/matchmaker/README.md), 전적 서비스는 [services/record/README.md](services/record/README.md), HTTP API는 [gateway/README.md](gateway/README.md), UE 플러그인 적용 방법은 [unreal/README.md](unreal/README.md)를 참고.
 
 ## 라이선스와 Lyra
 
