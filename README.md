@@ -22,7 +22,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | 백엔드 서비스 | 매치메이커, 세션 서비스 (Go) | 매치메이커 완료 |
 | 매칭 대기열 | Open Match 2 (om-core: 대기열과 매칭 호출, 매칭 규칙은 매치메이커 안의 MMF) | 사용 중 |
 | 데이터 | Redis (`go-redis`, Lua 스크립트, 티켓 상태), PostgreSQL (`pgx`, 세션·전적) | Redis 사용 중, PostgreSQL은 M4 |
-| 오케스트레이션 | Kubernetes (minikube, `client-go`), Agones (할당, Fleet, 웹훅 오토스케일러. 공식 Go 패키지와 UE 플러그인 사용) | 할당 사용 중, 스케일링은 M5 |
+| 오케스트레이션 | Kubernetes (minikube, `client-go`), Agones (할당, Fleet, 웹훅 오토스케일러. 공식 Go 패키지와 UE 플러그인 사용) | 할당과 버퍼 오토스케일링 사용 중, 웹훅은 M5 |
 | 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
 | 관측 | OpenTelemetry, Prometheus, Grafana, Loki, Tempo, Alertmanager | M7 |
 | 운영 | GitHub Actions (CI), Helm | CI 사용 중, Helm은 M5 |
@@ -41,7 +41,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 │  └─ matchmaker/   매치메이커 (Go, gRPC)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
-├─ deploy/          Kubernetes 매니페스트(Redis, om-core, 매치메이커, 게이트웨이, Lyra Fleet), om-core 이미지
+├─ deploy/          Kubernetes 매니페스트(Redis, om-core, 매치메이커, 게이트웨이, Lyra Fleet과 FleetAutoscaler), om-core 이미지
 └─ docs/            아키텍처, 로드맵
 ```
 
@@ -56,7 +56,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
 | M3 | Redis 상태 저장, Open Match 2 도입, 멱등 키, 장애 테스트 | 🔄 Redis 상태 저장, Open Match 2 연결(대기열과 매칭 호출) 완료 |
 | M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
-| M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | ⬜ |
+| M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | 🔄 Lyra Fleet, 버퍼 정책 FleetAutoscaler 완료 |
 | M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
 | M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |
 

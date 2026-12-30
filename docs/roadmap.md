@@ -116,7 +116,8 @@ Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제
 | 작업 | 완료 기준 |
 |---|---|
 | Lyra Fleet과 서비스 Helm 차트 | minikube에 한 번에 설치. 환경별 values 파일 |
-| FleetAutoscaler | 버퍼 정책으로 시작, 이후 웹훅 오토스케일러(Go)가 대기열 길이와 할당 속도로 목표 서버 수 계산 |
+| FleetAutoscaler (Buffer 정책) ✅ | 빈 서버를 2대 남기고 전체는 5대까지. 세 매치를 잇달아 요청하면 서버가 늘어 세 번째 매치도 할당되고, 서버들이 종료하면 2대로 줄어드는 것을 minikube에서 확인 |
+| 웹훅 오토스케일러 (Go) | 대기열 길이와 할당 속도로 목표 서버 수 계산. Buffer 정책은 기다리는 사람 수를 모른다 |
 | 서버 생명주기 검증 ✅ | 매치 종료 후 Shutdown, Fleet이 Ready 서버를 다시 채우는 과정 확인. M1의 C-4, C-5에서 했다 |
 
 Lyra Fleet 매니페스트(`deploy/k8s/lyra-fleet.yaml`)는 M1에서 만들었다. 매치메이커의 실제 할당(`Allocated`)은 Lyra 서버로, 빈 서버가 없을 때(`UnAllocated`)는 Agones의 테스트 게임 서버(`simple-game-server`)로 minikube에서 확인했다.

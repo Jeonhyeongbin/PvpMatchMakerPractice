@@ -10,7 +10,7 @@ Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은
 | `k8s/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP, om-core가 부르는 MMF 50502 포함), RBAC(할당 권한만), ConfigMap. `redis.yaml`과 `om-core.yaml`을 먼저 적용한다 | 작성됨 |
 | `k8s/gateway.yaml` | API 게이트웨이(Go) Deployment, Service(ClusterIP, 8080). 인증이 없는 동안은 클러스터 밖으로 열지 않는다 | 작성됨 |
 | `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet, 서버 2대. `elimination` 모드만 있고 `controlpoints`는 아직 없다 | 작성됨 |
-| `k8s/lyra-fleetautoscaler.yaml` | Buffer 정책 FleetAutoscaler | M5 |
+| `k8s/lyra-fleetautoscaler.yaml` | Lyra 서버 수 자동 조절(FleetAutoscaler, Buffer 정책). 빈 서버를 2대 남기고, 전체는 5대까지 | 작성됨 |
 | `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | M6 |
 | `monitoring/` | OTel Collector, Prometheus, Loki, Tempo, Grafana 대시보드 | M7 |
 
@@ -62,11 +62,12 @@ kubectl port-forward svc/gateway 8080:8080
 
 ### 3. Lyra 서버 올리기
 
-Lyra 서버 이미지를 만들고([이미지 문서](../docker/lyra-server/README.md)) minikube에 넣은 뒤 Fleet을 적용한다.
+Lyra 서버 이미지를 만들고([이미지 문서](../docker/lyra-server/README.md)) minikube에 넣은 뒤 Fleet과 FleetAutoscaler를 적용한다.
 
 ```powershell
 minikube image load lyra-server:dev
 kubectl apply -f deploy/k8s/lyra-fleet.yaml
+kubectl apply -f deploy/k8s/lyra-fleetautoscaler.yaml
 kubectl get gameservers
 ```
 
@@ -81,6 +82,16 @@ docker exec minikube docker load -i /home/docker/lyra-server.tar
 서버가 `Ready`가 되면 `kubectl port-forward svc/gateway 8080:8080`을 켜 두고 Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`maxWait`) 뒤 매칭되어 같은 서버로 접속한다.
 
 매치가 끝나거나 60초 동안 아무도 없으면 서버가 스스로 종료하고, Fleet이 새 서버로 채운다.
+
+서버 수는 `lyra-fleetautoscaler.yaml`의 규칙에 따라 Agones가 30초마다 맞춘다. 서버가 늘고 주는 것은 `kubectl get fleet -w`로 본다.
+
+| 사용 중인 서버 | 전체 서버 (사용 중 + 빈 서버 2대, 최대 5대) |
+|---|---|
+| 0대 | 2대 |
+| 1대 | 3대 |
+| 3대 이상 | 5대 |
+
+줄일 때는 빈 서버만 지운다. 매치가 진행 중인 서버(`Allocated`)는 지우지 않는다. `lyra-fleet.yaml`을 다시 적용하면 서버 수가 잠깐 2대로 돌아갔다가 30초 안에 다시 맞춰진다.
 
 ### 참고
 

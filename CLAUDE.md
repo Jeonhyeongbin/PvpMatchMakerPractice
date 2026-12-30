@@ -50,7 +50,7 @@ services/matchmaker/           Go 매치메이커
 docker/lyra-server/            Lyra 데디서버 이미지: 패키징 결과를 복사만 한다. 패키징·빌드·확인 방법은 그 폴더의 README
 unreal/Plugins/                LyraAgones(데디서버), LyraMatchmaking(클라이언트), ThirdParty/Agones(공식 UE 플러그인)
 deploy/                        배포
-  k8s/                         Kubernetes 매니페스트: redis, om-core, matchmaker, gateway, lyra-fleet (적용 순서도 이대로)
+  k8s/                         Kubernetes 매니페스트: redis, om-core, matchmaker, gateway, lyra-fleet, lyra-fleetautoscaler (적용 순서도 이대로)
   om-core/Dockerfile           go.mod에 고정한 버전으로 om-core 이미지를 소스에서 빌드
 ```
 
@@ -116,4 +116,5 @@ buf lint && buf generate
 - API 게이트웨이 추가: 생성된 grpc-gateway 라우트, 요청 ID(`X-Request-Id` → 메타데이터 `x-request-id`) 전파, 요청별 시간 제한(504), `/docs`(Swagger UI), `/readyz`. 게이트웨이는 매치메이커 `internal`을 import할 수 없어서 생성된 gRPC 인터페이스로만 테스트한다.
 - minikube 확인: Redis·om-core·매치메이커와 Agones 1.42(테스트 게임 서버 `simple-game-server` Fleet)를 올려, 티켓 생성 → om-core가 MMF 호출 → Agones 할당 → `MATCHED`와 접속 주소, 빈 서버가 없을 때 대기열로 돌아갔다가 Fleet을 늘리면 매칭되는 것까지 확인했다. 확인용 Fleet은 저장소에 넣지 않았다.
 - 목표는 M7까지다. M8 이후(운영 자동화와 관리자 툴, 멀티 리전, 부하 테스트)는 로드맵의 "목표 밖" 절에 남겼다. 리더 선출과 OM2 비교 ADR(OM2 4단계)은 하지 않기로 했다. 매치메이커는 한 대로 둔다.
-- 다음: M5의 FleetAutoscaler(M1 다음에 하기로 했다). 개발용 인증은 실제 가입·로그인과 함께 하기로 미뤘다.
+- M5 진행 중: FleetAutoscaler(Buffer 정책) 완료. `deploy/k8s/lyra-fleetautoscaler.yaml`이 빈 서버 2대를 남기고 전체 5대까지 조절한다(Agones가 30초마다 확인). Go 코드 변경은 없다. minikube에서 24명이 세 매치를 요청해 서버가 5대까지 늘고, 할당된 서버들이 종료하면(접속한 플레이어가 없어서) 2대로 돌아오는 것을 확인했다.
+- 다음: M5의 웹훅 오토스케일러를 만들지 정한다(Buffer 정책은 기다리는 사람 수를 모른다). 그다음은 Helm 차트. 개발용 인증은 실제 가입·로그인과 함께 하기로 미뤘다.

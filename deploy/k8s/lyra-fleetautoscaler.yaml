@@ -1,0 +1,17 @@
+# Lyra Fleet의 서버 수를 자동으로 조절한다. Agones가 30초(기본값)마다 확인해서 Fleet의 replicas를 바꾼다.
+# 전체 서버 수 = 사용 중인 서버 + bufferSize, 단 maxReplicas까지.
+apiVersion: autoscaling.agones.dev/v1
+kind: FleetAutoscaler
+metadata:
+  name: lyra-elimination
+  namespace: default
+spec:
+  # 조절할 Fleet(lyra-fleet.yaml)의 이름.
+  fleetName: lyra-elimination
+  policy:
+    type: Buffer
+    buffer:
+      # 바로 할당할 수 있는 서버를 늘 2대 남겨 둔다.
+      bufferSize: 2
+      # 서버 한 대가 플레이어 없이 약 250MB를 쓴다. minikube(메모리 6GB)에 맞춘 값이다.
+      maxReplicas: 5
