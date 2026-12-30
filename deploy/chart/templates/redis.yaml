@@ -1,7 +1,5 @@
 # 매치메이커가 티켓 상태를 두는 Redis (minikube 개발용 한 대)
 #
-#   kubectl apply -f deploy/k8s/redis.yaml
-#
 # 디스크에 저장하지 않으므로 Pod가 다시 뜨면 비워진다(개발용).
 # 클러스터 안(ClusterIP)에서만 열리므로 비밀번호는 걸지 않는다.
 # GKE에서는 관리형 Redis(Cluster 모드 끔)를 쓰고, 비밀번호는 매치메이커의 REDIS_PASSWORD 환경 변수로 넘긴다.

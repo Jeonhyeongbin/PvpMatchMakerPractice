@@ -65,10 +65,11 @@ type manifestObject struct {
 	} `json:"spec"`
 }
 
-// readManifest는 deploy/k8s/<file>의 문서들을 읽는다.
+// readManifest는 deploy/chart/templates/<file>의 문서들을 읽는다.
+// Helm을 거치지 않고 읽으므로 빈칸({{ .Values.x }})은 채워지지 않는다. 빈칸을 따옴표로 감싸 두어 문자열로 읽힌다.
 func readManifest(t *testing.T, file string) []manifestObject {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "k8s", file))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "chart", "templates", file))
 	if err != nil {
 		t.Fatal(err)
 	}

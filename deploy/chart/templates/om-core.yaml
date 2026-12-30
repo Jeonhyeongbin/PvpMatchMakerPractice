@@ -1,8 +1,5 @@
 # om-core(Open Match 2) 배포 매니페스트 (매치메이커와 같은 default 네임스페이스에 배포)
 #
-#   minikube image build -t om-core:dev -f deploy/om-core/Dockerfile .   (저장소 루트에서 실행)
-#   kubectl apply -f deploy/k8s/om-core.yaml
-#
 # 매칭 대기열(누가 기다리는지, 누구와 매칭할지)을 맡는다. 매치메이커가 gRPC 50581로 부르고,
 # om-core는 매치를 만들 때 매치메이커의 MMF 서버(50502)를 부른다.
 #
@@ -38,7 +35,7 @@ spec:
     spec:
       containers:
         - name: om-core
-          image: om-core:dev
+          image: "{{ .Values.omCoreImage }}"
           imagePullPolicy: IfNotPresent
           # om-core는 설정을 환경 변수로만 읽는다.
           env:

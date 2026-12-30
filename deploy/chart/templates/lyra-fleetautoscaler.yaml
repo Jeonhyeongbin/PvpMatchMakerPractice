@@ -11,7 +11,5 @@ spec:
   policy:
     type: Buffer
     buffer:
-      # 바로 할당할 수 있는 서버를 늘 2대 남겨 둔다.
-      bufferSize: 2
-      # 서버 한 대가 플레이어 없이 약 250MB를 쓴다. minikube(메모리 6GB)에 맞춘 값이다.
-      maxReplicas: 5
+      bufferSize: {{ .Values.bufferSize }}
+      maxReplicas: {{ .Values.maxReplicas }}

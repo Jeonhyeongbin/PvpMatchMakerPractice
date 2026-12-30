@@ -7,7 +7,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 
 - 매치메이커가 플레이어를 모아 Agones에 게임 서버를 할당받는다. 티켓 상태는 Redis에서 원자적으로 바꿔, 같은 티켓을 두 번 할당하지 않는다.
 - 클라이언트는 게임 서버의 실제 IP를 모른 채 Quilkin 프록시에 접속하고, 패킷 끝의 토큰으로 자기 서버에 연결된다.
-- Fleet이 대기열 길이에 따라 서버를 늘리고 줄인다.
+- 빈 서버가 늘 2대 남도록 Agones가 게임 서버를 자동으로 늘리고 줄인다.
 - 요청 하나가 게이트웨이부터 Agones 할당까지 트레이스 하나로 이어지고, 지표·로그·트레이스를 Grafana에서 본다.
 
 자세한 구조는 [docs/architecture.md](docs/architecture.md), 마일스톤별 계획은 [docs/roadmap.md](docs/roadmap.md)를 참고. 지금 목표는 M7(관측)까지다.
@@ -22,17 +22,17 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | 백엔드 서비스 | 매치메이커, 세션 서비스 (Go) | 매치메이커 완료 |
 | 매칭 대기열 | Open Match 2 (om-core: 대기열과 매칭 호출, 매칭 규칙은 매치메이커 안의 MMF) | 사용 중 |
 | 데이터 | Redis (`go-redis`, Lua 스크립트, 티켓 상태), PostgreSQL (`pgx`, 세션·전적) | Redis 사용 중, PostgreSQL은 M4 |
-| 오케스트레이션 | Kubernetes (minikube, `client-go`), Agones (할당, Fleet, 웹훅 오토스케일러. 공식 Go 패키지와 UE 플러그인 사용) | 할당과 버퍼 오토스케일링 사용 중, 웹훅은 M5 |
+| 오케스트레이션 | Kubernetes (minikube, `client-go`), Agones (할당, Fleet, FleetAutoscaler. 공식 Go 패키지와 UE 플러그인 사용) | 사용 중 |
 | 네트워크 | Quilkin (UDP 프록시, 토큰 라우팅) | M6 |
 | 관측 | OpenTelemetry, Prometheus, Grafana, Loki, Tempo, Alertmanager | M7 |
-| 운영 | GitHub Actions (CI), Helm | CI 사용 중, Helm은 M5 |
+| 운영 | GitHub Actions (CI), Helm | 사용 중 |
 
 ## 저장소 구성
 
 ```
 .
 ├─ .github/         CI (GitHub Actions): gofmt, vet, go test -race, buf lint·breaking, 생성 코드 확인
-├─ go.mod           Go 모듈 하나로 서비스·게이트웨이·도구를 관리
+├─ go.mod           Go 모듈 하나로 서비스와 게이트웨이를 관리
 ├─ buf.yaml         proto lint·호환성 검사, buf.gen.yaml은 코드 생성 설정
 ├─ proto/           Protobuf 계약 (현재 matchmaking.v1)
 ├─ gen/             proto에서 생성한 Go 코드와 OpenAPI 문서 (직접 고치지 않음)
@@ -41,11 +41,11 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 │  └─ matchmaker/   매치메이커 (Go, gRPC)
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
-├─ deploy/          Kubernetes 매니페스트(Redis, om-core, 매치메이커, 게이트웨이, Lyra Fleet과 FleetAutoscaler), om-core 이미지
+├─ deploy/          Helm 차트(Redis, om-core, 매치메이커, 게이트웨이, Lyra Fleet과 FleetAutoscaler), om-core 이미지
 └─ docs/            아키텍처, 로드맵
 ```
 
-앞으로 `services/`에 세션 서비스, `tools/`에 웹훅 오토스케일러, `deploy/`에 Helm 차트·Quilkin 설정이 들어온다.
+앞으로 `services/`에 세션 서비스, `deploy/`에 Quilkin 설정이 들어온다.
 
 ## 진행 상황
 
@@ -56,7 +56,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
 | M3 | Redis 상태 저장, Open Match 2 도입, 멱등 키, 장애 테스트 | 🔄 Redis 상태 저장, Open Match 2 연결(대기열과 매칭 호출) 완료 |
 | M4 | 세션 서비스와 PostgreSQL, 데디서버 매치 이벤트 보고 | ⬜ |
-| M5 | Helm 배포, Lyra Fleet, 대기열 기반 웹훅 오토스케일러 | 🔄 Lyra Fleet, 버퍼 정책 FleetAutoscaler 완료 |
+| M5 | Helm 배포, Lyra Fleet, 게임 서버 수 자동 조절(FleetAutoscaler) | ✅ 완료. minikube에 `helm install` 한 번으로 설치하고, 서버가 2~5대로 자동 조절되는 것까지 확인 |
 | M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
 | M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |
 

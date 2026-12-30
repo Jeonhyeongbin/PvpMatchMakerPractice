@@ -1,4 +1,4 @@
-# Lyra 데디서버 Fleet. Agones가 아래 틀로 GameServer(Pod)를 만들고, 할당된 서버까지 합쳐 replicas만큼 유지한다.
+# Lyra 데디서버 Fleet. Agones가 아래 틀로 GameServer(Pod)를 만들고, 서버 수는 lyra-fleetautoscaler.yaml이 정한다.
 # 이미지는 공개 레지스트리에 올리지 않으므로(EULA) 직접 만들어 넣는다(docker/lyra-server/README.md).
 apiVersion: agones.dev/v1
 kind: Fleet
@@ -7,8 +7,7 @@ metadata:
   name: lyra-elimination
   namespace: default
 spec:
-  # 처음 띄울 서버 수. 그 뒤로는 lyra-fleetautoscaler.yaml이 이 값을 바꾼다.
-  replicas: 2
+  # replicas는 적지 않는다. FleetAutoscaler가 채우는 값이라, 여기에 적으면 서버 수가 바뀐 뒤 helm upgrade가 충돌 오류로 실패한다.
   template:
     spec:
       ports:
@@ -27,7 +26,7 @@ spec:
         spec:
           containers:
             - name: lyra-server
-              image: lyra-server:dev
+              image: "{{ .Values.lyraServerImage }}"
               imagePullPolicy: IfNotPresent
               # 이미지의 기본 인자에 NumBots=0만 더했다. Lyra는 플레이어가 없어도 매치를 시작하므로, 봇이 있으면
               # 할당을 기다리는 동안 봇끼리 매치를 끝내 버린다(점수로 끝난다). 그러면 플레이어가 끝나 가는 매치에 들어간다.

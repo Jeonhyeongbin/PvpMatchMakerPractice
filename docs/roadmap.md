@@ -19,7 +19,7 @@
 
 - 클라이언트와 데디서버는 HTTP/JSON만 쓴다. UE에서 gRPC 라이브러리를 붙이는 부담을 피하고, 게이트웨이가 gRPC로 바꿔 준다.
 - 서비스끼리는 gRPC로 통신한다. 계약은 모두 `proto/`에 있고, 코드는 생성한다.
-- 백엔드(게이트웨이, 서비스, 도구)는 모두 Go로 작성한다.
+- 백엔드(게이트웨이, 서비스)는 모두 Go로 작성한다.
 
 ## 마일스톤
 
@@ -65,7 +65,7 @@ Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제
 | Agones 호출에 시간 제한(`allocationTimeout`), 실패하면 대기열로 돌려보내고 잠시 쉼(`noCapacityBackoff`) ✅ | 장애 격리. Agones API 장애가 매치메이커 전체를 멈추지 않음 |
 | 장애 테스트 | 매치메이커·om-core·Redis 재시작, Agones 오류 주입 상황의 동작을 테스트와 문서로 남김 |
 
-티켓 상태는 Redis로 옮겼다(`Store`, `deploy/k8s/redis.yaml`). 그 뒤 대기열과 매칭 호출은 Open Match 2(om-core, `deploy/k8s/om-core.yaml`)로 넘겼고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남았다. 멱등 키는 아직 남았다.
+티켓 상태는 Redis로 옮겼다(`Store`, `deploy/chart/templates/redis.yaml`). 그 뒤 대기열과 매칭 호출은 Open Match 2(om-core, `deploy/chart/templates/om-core.yaml`)로 넘겼고, 티켓 상태·접속 정보·플레이어당 티켓 하나는 Redis `Store`에 남았다. 멱등 키는 아직 남았다.
 
 할당기 안의 재시도와 회로 차단기는 만들지 않기로 했다. 할당에 실패한 플레이어는 대기열의 원래 자리로 돌아가 `noCapacityBackoff`(2초) 뒤 다시 매칭되고, `Retry-After`가 붙은 429·5xx 응답은 Kubernetes 클라이언트(`client-go`)가 스스로 다시 보낸다. 따로 만들어도 몇 초를 아끼는 정도라 구조를 단순하게 둔다.
 
@@ -111,16 +111,17 @@ Agones는 Ready를 보낸 서버만 할당하므로 C-1을 먼저 했다. 실제
 | 데디서버의 매치 이벤트 보고 | 매치 시작·종료를 게이트웨이 내부 라우트로 전송. `(match_id, 이벤트 번호)` 멱등 처리로 중복 보고에도 결과는 한 번만 반영 |
 | 매치메이커 연동 | 할당 성공 시 세션 생성. 서비스 간 호출 실패 시 보상 처리 |
 
-### M5. Kubernetes 배포와 스케일링
+### M5. Kubernetes 배포와 스케일링 ✅
 
 | 작업 | 완료 기준 |
 |---|---|
-| Lyra Fleet과 서비스 Helm 차트 | minikube에 한 번에 설치. 환경별 values 파일 |
+| Lyra Fleet과 서비스 Helm 차트 ✅ | `helm install` 한 번으로 minikube에 설치하고 매칭까지 확인. 환경마다 달라지는 값은 `values.yaml`에 모았다. 다른 환경용 값 파일은 그 환경에 올릴 때 만든다 |
 | FleetAutoscaler (Buffer 정책) ✅ | 빈 서버를 2대 남기고 전체는 5대까지. 세 매치를 잇달아 요청하면 서버가 늘어 세 번째 매치도 할당되고, 서버들이 종료하면 2대로 줄어드는 것을 minikube에서 확인 |
-| 웹훅 오토스케일러 (Go) | 대기열 길이와 할당 속도로 목표 서버 수 계산. Buffer 정책은 기다리는 사람 수를 모른다 |
 | 서버 생명주기 검증 ✅ | 매치 종료 후 Shutdown, Fleet이 Ready 서버를 다시 채우는 과정 확인. M1의 C-4, C-5에서 했다 |
 
-Lyra Fleet 매니페스트(`deploy/k8s/lyra-fleet.yaml`)는 M1에서 만들었다. 매치메이커의 실제 할당(`Allocated`)은 Lyra 서버로, 빈 서버가 없을 때(`UnAllocated`)는 Agones의 테스트 게임 서버(`simple-game-server`)로 minikube에서 확인했다.
+대기열 길이로 서버 수를 계산하는 웹훅 오토스케일러(Go)는 만들지 않기로 했다. Buffer 정책만으로 서버가 자동으로 늘고 준다. 웹훅은 사람이 몰릴 때 서버를 나누지 않고 한 번에 늘려 줄 뿐이고, 최대 5대인 환경에서는 차이가 작다.
+
+Lyra Fleet 매니페스트(`deploy/chart/templates/lyra-fleet.yaml`)는 M1에서 만들었다. 매치메이커의 실제 할당(`Allocated`)은 Lyra 서버로, 빈 서버가 없을 때(`UnAllocated`)는 Agones의 테스트 게임 서버(`simple-game-server`)로 minikube에서 확인했다.
 
 ### M6. Quilkin
 

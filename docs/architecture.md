@@ -40,8 +40,8 @@ flowchart TB
 |---|---|---|
 | API 게이트웨이 | `gateway/` | 클라이언트 HTTP/JSON 요청을 gRPC로 변환, 요청 ID 전파, OpenAPI 문서와 Swagger UI. 인증은 M2 다음 작업 |
 | 매치메이커 | `services/matchmaker/` | 티켓 상태 관리, om-core에 티켓 등록과 매치 요청(디렉터), 매칭 규칙(MMF 서버), Agones 할당 요청, 플레이어별 라우팅 토큰 발급. API 계약은 `proto/matchmaking/v1` |
-| Redis | `deploy/k8s/redis.yaml` | 티켓 상태(`mm:ticket:{id}`)와 플레이어별 진행 중 티켓(`mm:player:{playerId}`). 상태 전이는 Lua 스크립트로 원자적으로 |
-| om-core (Open Match 2) | `deploy/k8s/om-core.yaml` | 매칭 대기열. 켜진 티켓을 게임 모드별로 모아 MMF에 넘기고, 매치에 든 티켓은 끈다. 대기 시간이 지난 티켓은 지운다 |
+| Redis | `deploy/chart/templates/redis.yaml` | 티켓 상태(`mm:ticket:{id}`)와 플레이어별 진행 중 티켓(`mm:player:{playerId}`). 상태 전이는 Lua 스크립트로 원자적으로 |
+| om-core (Open Match 2) | `deploy/chart/templates/om-core.yaml` | 매칭 대기열. 켜진 티켓을 게임 모드별로 모아 MMF에 넘기고, 매치에 든 티켓은 끈다. 대기 시간이 지난 티켓은 지운다 |
 | LyraMatchmaking | `unreal/Plugins/LyraMatchmaking` | 클라이언트에서 매치메이커 호출, 배정된 주소로 `ClientTravel`, 패킷에 토큰 추가 |
 | LyraAgones | `unreal/Plugins/LyraAgones` | 서버 생명주기(Ready, Health, Shutdown), 매칭된 플레이어만 접속 허용 |
 | Agones | 클러스터 | Fleet 관리, GameServer 할당, 자동 확장 |

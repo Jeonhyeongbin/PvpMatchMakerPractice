@@ -635,7 +635,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
       <ul>
         <li><b>매칭 루프는 한 곳에서만.</b> 티켓 상태는 Redis에 있어 다시 띄워도 남는다. 하지만 Pod를 여럿 띄우면 매칭 루프도 여럿 돌아 om-core에 매치를 따로 요청하므로(같은 티켓을 두 번 할당하지는 않지만 매치가 쪼개질 수 있다) replicas는 1이다. 리더 선출로 여러 대를 돌리는 것은 하지 않기로 했다.</li>
         <li><b>인증 없음.</b> 요청의 <code>player_id</code>를 그대로 믿는다. 게이트웨이의 플레이어 토큰 검증(M2)이 붙으면 토큰의 ID만 쓴다. om-core가 만든 티켓 ID는 짐작할 수 있는 값이라, 그때 티켓 주인만 조회·취소하게 막는다.</li>
-        <li><b>om-core는 memory 모드.</b> 지금은 om-core를 소스에서 빌드해 memory 모드로 띄운다. om-core가 다시 뜨면 켜진 티켓이 사라지고, Redis에서 Queued인 그 티켓들은 매치에 나오지 않다가 대기 120초가 지나 조회할 때 Expired로 끝난다. Kubernetes에서도 memory 모드 한 대로 띄운다(<code>deploy/k8s/om-core.yaml</code>). 여러 대로 늘리려면 redis 모드로 바꿔야 한다.</li>
+        <li><b>om-core는 memory 모드.</b> 지금은 om-core를 소스에서 빌드해 memory 모드로 띄운다. om-core가 다시 뜨면 켜진 티켓이 사라지고, Redis에서 Queued인 그 티켓들은 매치에 나오지 않다가 대기 120초가 지나 조회할 때 Expired로 끝난다. Kubernetes에서도 memory 모드 한 대로 띄운다(<code>deploy/chart/templates/om-core.yaml</code>). 여러 대로 늘리려면 redis 모드로 바꿔야 한다.</li>
       </ul>
       <ul>
         <li><b>폴링 방식.</b> 클라이언트가 결과를 주기적으로 묻는다. gRPC 서버 스트리밍이나 SSE로 바꾸면 지연과 요청 수가 준다.</li>

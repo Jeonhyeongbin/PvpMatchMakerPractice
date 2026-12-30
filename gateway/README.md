@@ -28,7 +28,7 @@ go run ./gateway/cmd/gateway
 
 ## Kubernetes에 올리기
 
-매니페스트는 [deploy/k8s/gateway.yaml](../deploy/k8s/gateway.yaml)이다. 올리는 순서는 [배포 문서](../deploy/README.md#minikube에-올리기)를 따른다. 아직 인증이 없어서 클러스터 밖으로 열지 않는다(ClusterIP). PC의 클라이언트는 `port-forward`로 연결한다. 그러면 클라이언트 설정의 기본 주소(`http://127.0.0.1:8080`)를 그대로 쓴다.
+매니페스트는 [deploy/chart/templates/gateway.yaml](../deploy/chart/templates/gateway.yaml)이다. 올리는 순서는 [배포 문서](../deploy/README.md#minikube에-올리기)를 따른다. 아직 인증이 없어서 클러스터 밖으로 열지 않는다(ClusterIP). PC의 클라이언트는 `port-forward`로 연결한다. 그러면 클라이언트 설정의 기본 주소(`http://127.0.0.1:8080`)를 그대로 쓴다.
 
 ```powershell
 kubectl port-forward svc/gateway 8080:8080

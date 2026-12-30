@@ -4,13 +4,14 @@ Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은
 
 | 경로 | 내용 | 상태 |
 |---|---|---|
-| `k8s/redis.yaml` | 매치메이커의 티켓 상태 저장소(대기열은 om-core). Redis 한 대 Deployment(디스크 저장 없음), Service(ClusterIP) | 작성됨 |
+| `chart/` | 아래 `templates/`를 한 번에 설치하는 Helm 차트. 환경마다 달라지는 값(이미지, 클라이언트에 줄 주소, 서버 수)은 `values.yaml`에 모았다 | 작성됨 |
+| `chart/templates/redis.yaml` | 매치메이커의 티켓 상태 저장소(대기열은 om-core). Redis 한 대 Deployment(디스크 저장 없음), Service(ClusterIP) | 작성됨 |
 | `om-core/Dockerfile` | om-core(Open Match 2) 이미지. 공식 이미지는 버전 태그 없이 최신판만 있어서, `go.mod`에 고정한 버전을 소스에서 빌드한다 | 작성됨 |
-| `k8s/om-core.yaml` | 매칭 대기열(om-core). memory 모드 한 대 Deployment(업데이트는 Recreate), Service(ClusterIP, 50581) | 작성됨 |
-| `k8s/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP, om-core가 부르는 MMF 50502 포함), RBAC(할당 권한만), ConfigMap. `redis.yaml`과 `om-core.yaml`을 먼저 적용한다 | 작성됨 |
-| `k8s/gateway.yaml` | API 게이트웨이(Go) Deployment, Service(ClusterIP, 8080). 인증이 없는 동안은 클러스터 밖으로 열지 않는다 | 작성됨 |
-| `k8s/lyra-fleet.yaml` | Lyra 데디서버 Fleet, 서버 2대. `elimination` 모드만 있고 `controlpoints`는 아직 없다 | 작성됨 |
-| `k8s/lyra-fleetautoscaler.yaml` | Lyra 서버 수 자동 조절(FleetAutoscaler, Buffer 정책). 빈 서버를 2대 남기고, 전체는 5대까지 | 작성됨 |
+| `chart/templates/om-core.yaml` | 매칭 대기열(om-core). memory 모드 한 대 Deployment(업데이트는 Recreate), Service(ClusterIP, 50581) | 작성됨 |
+| `chart/templates/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP, om-core가 부르는 MMF 50502 포함), RBAC(할당 권한만), ConfigMap. | 작성됨 |
+| `chart/templates/gateway.yaml` | API 게이트웨이(Go) Deployment, Service(ClusterIP, 8080). 인증이 없는 동안은 클러스터 밖으로 열지 않는다 | 작성됨 |
+| `chart/templates/lyra-fleet.yaml` | Lyra 데디서버 Fleet. `elimination` 모드만 있고 `controlpoints`는 아직 없다 | 작성됨 |
+| `chart/templates/lyra-fleetautoscaler.yaml` | Lyra 서버 수 자동 조절(FleetAutoscaler, Buffer 정책). 빈 서버를 2대 남기고, 전체는 5대까지 | 작성됨 |
 | `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | M6 |
 | `monitoring/` | OTel Collector, Prometheus, Loki, Tempo, Grafana 대시보드 | M7 |
 
@@ -38,37 +39,24 @@ kubectl -n agones-system set env deploy/agones-controller MIN_PORT=7000 MAX_PORT
 클라이언트 ─UDP 127.0.0.1:7001─▶ Docker가 연 포트 ─▶ minikube 노드의 7001 ─▶ 게임 서버 Pod
 ```
 
-### 2. 우리 서비스 올리기
+### 2. 서비스 이미지 만들기
 
-저장소 루트에서 이미지를 만들고 Redis → om-core → 매치메이커 → 게이트웨이 순서로 적용한다.
+저장소 루트에서 실행한다.
 
 ```powershell
 minikube image build -t matchmaker:dev -f services/matchmaker/Dockerfile .
 minikube image build -t om-core:dev -f deploy/om-core/Dockerfile .
 minikube image build -t gateway:dev -f gateway/Dockerfile .
-kubectl apply -f deploy/k8s/redis.yaml
-kubectl apply -f deploy/k8s/om-core.yaml
-kubectl apply -f deploy/k8s/matchmaker.yaml
-kubectl apply -f deploy/k8s/gateway.yaml
 ```
 
 minikube 안에서 기본 이미지를 받지 못하면(`ERROR: failed to solve`) PC에서 `docker build`로 만들고, 아래 Lyra 서버처럼 파일로 옮긴다. 이때도 명령은 성공한 것처럼 끝나므로 출력을 확인한다.
 
-PC에서 게이트웨이를 부르려면 포트를 연결해 둔다.
+### 3. Lyra 서버 이미지 넣기
 
-```powershell
-kubectl port-forward svc/gateway 8080:8080
-```
-
-### 3. Lyra 서버 올리기
-
-Lyra 서버 이미지를 만들고([이미지 문서](../docker/lyra-server/README.md)) minikube에 넣은 뒤 Fleet과 FleetAutoscaler를 적용한다.
+Lyra 서버 이미지를 만들고([이미지 문서](../docker/lyra-server/README.md)) minikube에 넣는다.
 
 ```powershell
 minikube image load lyra-server:dev
-kubectl apply -f deploy/k8s/lyra-fleet.yaml
-kubectl apply -f deploy/k8s/lyra-fleetautoscaler.yaml
-kubectl get gameservers
 ```
 
 `minikube image load`가 `wmic` 오류로 실패하면(최신 Windows 11에는 `wmic`이 없다) 파일로 옮긴다.
@@ -79,11 +67,41 @@ docker cp lyra-server.tar minikube:/home/docker/lyra-server.tar
 docker exec minikube docker load -i /home/docker/lyra-server.tar
 ```
 
-서버가 `Ready`가 되면 `kubectl port-forward svc/gateway 8080:8080`을 켜 두고 Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`maxWait`) 뒤 매칭되어 같은 서버로 접속한다.
+### 4. 한 번에 설치하기
+
+Helm이 없으면 설치한다(4.3.3으로 확인했다).
+
+```powershell
+go install helm.sh/helm/v4/cmd/helm@v4.3.3
+```
+
+Helm도 `kubectl`처럼 지금 선택된 클러스터에 설치한다. `kubectl config current-context`가 `minikube`인지 먼저 본다.
+
+```powershell
+helm install lyra deploy/chart
+kubectl get gameservers
+```
+
+| 하려는 일 | 명령 |
+|---|---|
+| yaml이나 `values.yaml`을 고친 뒤 반영 | `helm upgrade lyra deploy/chart` |
+| 모두 지우기 | `helm uninstall lyra` |
+
+값은 `values.yaml`을 고쳐서 바꾼다. `--set`으로 바꾼 값은 다음 `helm upgrade`에도 남아 `values.yaml`보다 먼저 쓰인다(`--reset-values`로 되돌린다).
+
+이미지를 같은 태그(`:dev`)로 다시 만들면 yaml이 바뀌지 않아 `helm upgrade`로는 Pod가 바뀌지 않는다. `kubectl rollout restart deployment/<이름>`으로 다시 띄운다(Lyra 서버는 `kubectl delete gameserver <이름>`).
+
+서버가 `Ready`가 되면 게이트웨이의 포트를 연결해 둔다.
+
+```powershell
+kubectl port-forward svc/gateway 8080:8080
+```
+
+Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`maxWait`) 뒤 매칭되어 같은 서버로 접속한다.
 
 매치가 끝나거나 60초 동안 아무도 없으면 서버가 스스로 종료하고, Fleet이 새 서버로 채운다.
 
-서버 수는 `lyra-fleetautoscaler.yaml`의 규칙에 따라 Agones가 30초마다 맞춘다. 서버가 늘고 주는 것은 `kubectl get fleet -w`로 본다.
+서버 수는 `values.yaml`의 `bufferSize`와 `maxReplicas`에 따라 Agones가 30초마다 맞춘다. 서버가 늘고 주는 것은 `kubectl get fleet -w`로 본다.
 
 | 사용 중인 서버 | 전체 서버 (사용 중 + 빈 서버 2대, 최대 5대) |
 |---|---|
@@ -91,11 +109,11 @@ docker exec minikube docker load -i /home/docker/lyra-server.tar
 | 1대 | 3대 |
 | 3대 이상 | 5대 |
 
-줄일 때는 빈 서버만 지운다. 매치가 진행 중인 서버(`Allocated`)는 지우지 않는다. `lyra-fleet.yaml`을 다시 적용하면 서버 수가 잠깐 2대로 돌아갔다가 30초 안에 다시 맞춰진다.
+줄일 때는 빈 서버만 지운다. 매치가 진행 중인 서버(`Allocated`)는 지우지 않는다. `helm upgrade`를 해도 서버 수는 그대로다(`lyra-fleet.yaml`에 `replicas`를 적지 않았다).
 
 ### 참고
 
-매치메이커가 Redis보다 먼저 뜨면 종료했다가 Kubernetes가 다시 띄울 때 연결된다. om-core가 늦게 뜨면 그동안 `CreateTicket`이 실패한다.
+모두 한꺼번에 뜨므로 순서는 정해져 있지 않다. 매치메이커가 Redis보다 먼저 뜨면 종료했다가 Kubernetes가 다시 띄울 때 연결된다. om-core가 늦게 뜨면 그동안 `CreateTicket`이 실패한다.
 매치메이커 설정의 주소(`redis.addr`, `openMatch.addr`, `openMatch.mmfHost`·`mmfPort`)와 게이트웨이의 `MATCHMAKER_ADDR`가 각 매니페스트의 Service와 맞는지, `fleetSelector`와 `portName`이 Fleet과 맞는지는 `services/matchmaker/internal/config`의 테스트가 확인한다.
 
 ## 환경별 값

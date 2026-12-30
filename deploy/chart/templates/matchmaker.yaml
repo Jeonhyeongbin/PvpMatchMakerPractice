@@ -1,11 +1,5 @@
 # 매치메이커 배포 매니페스트 (GameServer와 같은 default 네임스페이스에 배포)
 #
-#   minikube image build -t matchmaker:dev -f services/matchmaker/Dockerfile .   (저장소 루트에서 실행)
-#   minikube image build -t om-core:dev -f deploy/om-core/Dockerfile .
-#   kubectl apply -f deploy/k8s/redis.yaml
-#   kubectl apply -f deploy/k8s/om-core.yaml
-#   kubectl apply -f deploy/k8s/matchmaker.yaml
-#
 # 티켓 상태는 Redis에, 매칭 대기열은 om-core에 있다. 매치메이커가 Redis보다 먼저 뜨면 연결하지 못해 종료하고,
 # Kubernetes가 다시 띄우다가 Redis가 준비되면 정상으로 돌아온다. om-core는 없어도 매치메이커가 뜨지만,
 # om-core가 준비될 때까지 CreateTicket이 실패하고 매칭 루프가 틱마다 오류 로그를 남긴다.
@@ -85,7 +79,7 @@ data:
     routing:
       mode: direct
       direct:
-        publicHost: 127.0.0.1
+        publicHost: "{{ .Values.publicHost }}"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -113,7 +107,7 @@ spec:
       terminationGracePeriodSeconds: 20
       containers:
         - name: matchmaker
-          image: matchmaker:dev
+          image: "{{ .Values.matchmakerImage }}"
           imagePullPolicy: IfNotPresent
           ports:
             - name: grpc
