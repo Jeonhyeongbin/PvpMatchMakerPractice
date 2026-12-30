@@ -26,7 +26,7 @@ unreal/
 
 | 플러그인 | 상태 |
 |---|---|
-| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고, 명단에 없는 플레이어의 접속을 거부. 매치가 끝나면 결과를 전적 서비스로 보내고 Shutdown. 60초 동안 아무도 없어도 Shutdown |
+| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고 매치를 처음부터 시작. 명단에 없는 플레이어의 접속을 거부. 매치가 끝나면 결과를 전적 서비스로 보내고 Shutdown. 60초 동안 아무도 없어도 Shutdown |
 | `LyraMatchmaking` | 메인 메뉴의 버튼이나 콘솔 명령으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
 | `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
@@ -111,6 +111,7 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 | 서버: `LogLyraAgones: Experience loaded, connecting to the Agones SDK server` | 맵 로드가 끝나 SDK 서버를 찾기 시작함 |
 | 서버: `LogLyraAgones: Ready sent (GameServer ...)` | SDK 서버가 응답해 Ready를 보냄 (5초마다 확인하므로 최대 5초 뒤) |
 | 서버: `LogLyraAgones: Allocated for match ..., 2 players: ...` | 할당된 것을 알아차리고 플레이어 명단을 읽음. 로컬 SDK 서버는 할당하지 않으므로 [minikube](../deploy/README.md)에서만 보인다 |
+| 서버: `LogLyraAgones: Match started` | 할당된 뒤 맵을 다시 열어 매치를 처음부터 시작함 |
 | 서버: `LogLyraAgones: Rejected player ...: not in this match` | 명단에 없는 플레이어의 접속을 거부함. 로컬 SDK 서버와 함께 띄우면 명단이 없어서 누가 접속해도 보인다 |
 | 서버: `LogLyraAgones: Sending match result: {...}` | 매치가 끝나 플레이어별 결과를 전적 서비스로 보냄 |
 | 서버: `LogLyraAgones: Match result saved` | 전적 서비스가 저장함. 실패하면 `Could not save the match result`와 이유가 나온다 |
@@ -122,6 +123,14 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 - 할당은 `WatchGameServer`로 알아차린다. SDK 서버가 GameServer가 바뀔 때마다 WebSocket으로 알려 준다. 구독을 시작할 때도 지금 상태를 한 번 보내 주므로, Ready 직후에 할당되어도 놓치지 않는다.
 - Linux용 데디서버를 패키징해 컨테이너로 확인하는 방법은 [docker/lyra-server/README.md](../docker/lyra-server/README.md)에 있다.
 - SDK 서버 없이 데디서버를 띄워도 게임은 그대로 동작한다. 다만 SDK 서버를 계속 찾으므로 `LogHttp` 경고가 반복된다.
+
+### 할당되면 매치를 처음부터 시작하기
+
+Lyra는 플레이어가 없어도 매치를 시작하고, 제한 시간(12분)이 지나면 끝낸다. 그대로 두면 11분째 비어 있던 서버에 할당된 플레이어는 1분 만에 매치가 끝난다.
+그래서 할당되면 맵을 다시 열어(`UWorld::ServerTravel`) 매치를 처음부터 시작한다.
+
+- 맵을 다시 여는 데 0.5초쯤 걸린다. 그사이에 접속한 클라이언트는 엔진이 맵을 한 번 더 읽게 하므로 몇 초 늦게 들어간다. 매치 앞에 준비 시간(30초)이 있어서 전투 전에 도착한다.
+- 할당되는 순간 빈 서버가 다음 판으로 넘어가려고 맵을 열던 중이면 또 열지 않는다(엔진이 `ServerTravel`을 무시한다). 지금 열리는 맵이 새 매치가 된다.
 
 ### 매칭된 플레이어만 접속시키기
 
@@ -157,12 +166,11 @@ minikube 없이 확인하려면 로컬 SDK 서버에 명단이 있는 GameServer
 
 | 언제 | 어떻게 아는가 |
 |---|---|
-| 매치가 끝남 | Lyra는 결과 화면이 끝나면 다음 판을 하려고 맵을 다시 연다(`ULyraSystemStatics::PlayNextGame`). 맵이 다 열리면 불리는 엔진 이벤트 `FCoreUObjectDelegates::PostLoadMapWithWorld`를 받는다. 옮기는 도중에 종료하면 Lyra 코드에서 `Signal 11`로 죽으므로 다 열린 뒤에 요청한다. 결과 전송이 아직 끝나지 않았으면 끝날 때까지 기다린다 |
+| 매치가 끝남 | Lyra는 결과 화면이 끝나면 다음 판을 하려고 맵을 다시 연다(`ULyraSystemStatics::PlayNextGame`). 맵이 다 열리면 불리는 엔진 이벤트 `FCoreUObjectDelegates::PostLoadMapWithWorld`를 받는다. 할당된 뒤 처음 불린 것은 매치의 시작이고, 두 번째가 끝이다. 옮기는 도중에 종료하면 Lyra 코드에서 `Signal 11`로 죽으므로 다 열린 뒤에 요청한다. 결과 전송이 아직 끝나지 않았으면 끝날 때까지 기다린다 |
 | 60초 동안 아무도 없음 | 5초마다 접속한 플레이어 수를 본다. 모두 나간 경우와, 할당됐는데 아무도 들어오지 않은 경우를 함께 처리한다 |
 
 - `Shutdown()`은 요청만 한다. Agones가 서버를 지우면서 `SIGTERM`을 보내면 `LyraServer`가 종료하고, Fleet이 새 서버를 띄운다.
 - 60초는 맵을 읽고 접속하는 시간과, 끊겼다가 다시 접속하는 시간이다. 클라이언트가 갑자기 꺼지면 엔진이 끊김을 알아차리는 시간(`ConnectionTimeout`, 60초)이 더 걸린다.
-- Lyra는 플레이어가 없어도 매치를 시작하고, 봇끼리 점수를 채워 끝내기도 한다. 그러면 플레이어가 끝나 가는 매치에 할당되므로 Fleet에서 봇을 끈다(`?NumBots=0`).
 - 매치메이커가 시간 초과로 할당을 포기했는데 Agones에서는 할당된 서버도 이 규칙으로 정리된다.
 
 ### Agones 플러그인에서 고친 곳

@@ -142,6 +142,10 @@ void ULyraAgonesSubsystem::HandleGameServerChanged(const FGameServerResponse& Ga
 		*MatchId, AllowedPlayers.Num(), *Players);
 
 	GetGameInstance()->GetTimerManager().SetTimer(EmptyCheckTimer, this, &ThisClass::CheckEmpty, EmptyCheckIntervalSeconds, true);
+
+	// Lyra는 플레이어가 없어도 매치를 시작하고, 제한 시간이 지나면 끝낸다. 플레이어가 끝나 가는 매치에
+	// 들어오지 않게 맵을 다시 열어 처음부터 시작한다. 마침 맵을 옮기던 중이면 엔진이 이 호출을 무시하고, 지금 열리는 맵이 새 매치가 된다.
+	GetWorld()->ServerTravel(TEXT("?SeamlessTravel"));
 }
 
 void ULyraAgonesSubsystem::HandlePreLogin(AGameModeBase* GameMode, const FUniqueNetIdRepl& NewPlayer, FString& ErrorMessage)
@@ -157,7 +161,7 @@ void ULyraAgonesSubsystem::HandlePreLogin(AGameModeBase* GameMode, const FUnique
 
 void ULyraAgonesSubsystem::HandleTravelStart(UWorld* World, const FString& LevelName)
 {
-	if (bAllocated && World == GetWorld())
+	if (bMatchStarted && World == GetWorld())
 	{
 		SendMatchResult(*World);
 	}
@@ -240,6 +244,12 @@ void ULyraAgonesSubsystem::HandleMapLoaded(UWorld* World)
 {
 	if (!bAllocated)
 	{
+		return;
+	}
+	if (!bMatchStarted)
+	{
+		UE_LOG(LogLyraAgones, Log, TEXT("Match started"));
+		bMatchStarted = true;
 		return;
 	}
 

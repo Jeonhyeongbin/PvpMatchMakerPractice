@@ -62,7 +62,7 @@ flowchart TB
    - 라벨: `matchmaker/match-id`, `matchmaker/game-mode`
    - 어노테이션: `matchmaker/players`(허용 플레이어 목록), `quilkin.dev/tokens`(플레이어별 토큰)
 3. Agones가 Ready 상태 GameServer 하나를 Allocated로 바꾸고 라벨과 어노테이션을 붙인다.
-4. LyraAgones가 Allocated 이벤트에서 허용 플레이어 목록을 읽어 둔다.
+4. LyraAgones가 Allocated 이벤트에서 허용 플레이어 목록을 읽어 두고, 맵을 다시 열어 매치를 처음부터 시작한다.
 5. Quilkin 관리 서버가 GameServer의 토큰 어노테이션을 보고, 토큰과 서버 주소의 매핑을 프록시에 배포한다.
 6. 클라이언트는 `MATCHED` 응답을 받아 Quilkin 주소로 접속한다. 모든 패킷 끝에 자기 토큰을 붙인다.
 7. Quilkin은 토큰을 떼어내고(Capture 필터) 해당 GameServer로 전달한다(TokenRouter 필터).
