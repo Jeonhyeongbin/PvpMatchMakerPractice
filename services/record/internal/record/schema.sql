@@ -17,3 +17,9 @@ CREATE TABLE IF NOT EXISTS match_players (
     deaths       integer NOT NULL,
     PRIMARY KEY (player_id, match_id)
 );
+
+-- 나중에 추가한 열. 위의 CREATE TABLE은 이미 있는 테이블을 바꾸지 않으므로 따로 추가한다.
+-- 그전에 저장한 결과에는 피해량이 없어서 0이 된다.
+ALTER TABLE match_players
+    ADD COLUMN IF NOT EXISTS damage_dealt integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS damage_taken integer NOT NULL DEFAULT 0;

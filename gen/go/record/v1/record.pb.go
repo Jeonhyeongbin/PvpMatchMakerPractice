@@ -26,10 +26,13 @@ const (
 type PlayerResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 매칭할 때 쓴 플레이어 ID.
-	PlayerId      string `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
-	Won           bool   `protobuf:"varint,2,opt,name=won,proto3" json:"won,omitempty"`
-	Eliminations  int32  `protobuf:"varint,3,opt,name=eliminations,proto3" json:"eliminations,omitempty"`
-	Deaths        int32  `protobuf:"varint,4,opt,name=deaths,proto3" json:"deaths,omitempty"`
+	PlayerId     string `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	Won          bool   `protobuf:"varint,2,opt,name=won,proto3" json:"won,omitempty"`
+	Eliminations int32  `protobuf:"varint,3,opt,name=eliminations,proto3" json:"eliminations,omitempty"`
+	Deaths       int32  `protobuf:"varint,4,opt,name=deaths,proto3" json:"deaths,omitempty"`
+	// 다른 플레이어에게 준 피해와 다른 플레이어에게 받은 피해의 합.
+	DamageDealt   int32 `protobuf:"varint,5,opt,name=damage_dealt,json=damageDealt,proto3" json:"damage_dealt,omitempty"`
+	DamageTaken   int32 `protobuf:"varint,6,opt,name=damage_taken,json=damageTaken,proto3" json:"damage_taken,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -88,6 +91,20 @@ func (x *PlayerResult) GetEliminations() int32 {
 func (x *PlayerResult) GetDeaths() int32 {
 	if x != nil {
 		return x.Deaths
+	}
+	return 0
+}
+
+func (x *PlayerResult) GetDamageDealt() int32 {
+	if x != nil {
+		return x.DamageDealt
+	}
+	return 0
+}
+
+func (x *PlayerResult) GetDamageTaken() int32 {
+	if x != nil {
+		return x.DamageTaken
 	}
 	return 0
 }
@@ -239,6 +256,8 @@ type GetPlayerStatsResponse struct {
 	Wins          int32                  `protobuf:"varint,2,opt,name=wins,proto3" json:"wins,omitempty"`
 	Eliminations  int32                  `protobuf:"varint,3,opt,name=eliminations,proto3" json:"eliminations,omitempty"`
 	Deaths        int32                  `protobuf:"varint,4,opt,name=deaths,proto3" json:"deaths,omitempty"`
+	DamageDealt   int32                  `protobuf:"varint,5,opt,name=damage_dealt,json=damageDealt,proto3" json:"damage_dealt,omitempty"`
+	DamageTaken   int32                  `protobuf:"varint,6,opt,name=damage_taken,json=damageTaken,proto3" json:"damage_taken,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -301,28 +320,46 @@ func (x *GetPlayerStatsResponse) GetDeaths() int32 {
 	return 0
 }
 
+func (x *GetPlayerStatsResponse) GetDamageDealt() int32 {
+	if x != nil {
+		return x.DamageDealt
+	}
+	return 0
+}
+
+func (x *GetPlayerStatsResponse) GetDamageTaken() int32 {
+	if x != nil {
+		return x.DamageTaken
+	}
+	return 0
+}
+
 var File_record_v1_record_proto protoreflect.FileDescriptor
 
 const file_record_v1_record_proto_rawDesc = "" +
 	"\n" +
-	"\x16record/v1/record.proto\x12\trecord.v1\x1a\x1cgoogle/api/annotations.proto\"y\n" +
+	"\x16record/v1/record.proto\x12\trecord.v1\x1a\x1cgoogle/api/annotations.proto\"\xbf\x01\n" +
 	"\fPlayerResult\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12\x10\n" +
 	"\x03won\x18\x02 \x01(\bR\x03won\x12\"\n" +
 	"\feliminations\x18\x03 \x01(\x05R\feliminations\x12\x16\n" +
-	"\x06deaths\x18\x04 \x01(\x05R\x06deaths\"}\n" +
+	"\x06deaths\x18\x04 \x01(\x05R\x06deaths\x12!\n" +
+	"\fdamage_dealt\x18\x05 \x01(\x05R\vdamageDealt\x12!\n" +
+	"\fdamage_taken\x18\x06 \x01(\x05R\vdamageTaken\"}\n" +
 	"\x10SaveMatchRequest\x12\x19\n" +
 	"\bmatch_id\x18\x01 \x01(\tR\amatchId\x12\x1b\n" +
 	"\tgame_mode\x18\x02 \x01(\tR\bgameMode\x121\n" +
 	"\aplayers\x18\x03 \x03(\v2\x17.record.v1.PlayerResultR\aplayers\"\x13\n" +
 	"\x11SaveMatchResponse\"4\n" +
 	"\x15GetPlayerStatsRequest\x12\x1b\n" +
-	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\"\x82\x01\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\"\xc8\x01\n" +
 	"\x16GetPlayerStatsResponse\x12\x18\n" +
 	"\amatches\x18\x01 \x01(\x05R\amatches\x12\x12\n" +
 	"\x04wins\x18\x02 \x01(\x05R\x04wins\x12\"\n" +
 	"\feliminations\x18\x03 \x01(\x05R\feliminations\x12\x16\n" +
-	"\x06deaths\x18\x04 \x01(\x05R\x06deaths2\xd5\x01\n" +
+	"\x06deaths\x18\x04 \x01(\x05R\x06deaths\x12!\n" +
+	"\fdamage_dealt\x18\x05 \x01(\x05R\vdamageDealt\x12!\n" +
+	"\fdamage_taken\x18\x06 \x01(\x05R\vdamageTaken2\xd5\x01\n" +
 	"\rRecordService\x12F\n" +
 	"\tSaveMatch\x12\x1b.record.v1.SaveMatchRequest\x1a\x1c.record.v1.SaveMatchResponse\x12|\n" +
 	"\x0eGetPlayerStats\x12 .record.v1.GetPlayerStatsRequest\x1a!.record.v1.GetPlayerStatsResponse\"%\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/players/{player_id}/statsB\xab\x01\n" +

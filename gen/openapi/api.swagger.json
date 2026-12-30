@@ -281,6 +281,14 @@
         "deaths": {
           "type": "integer",
           "format": "int32"
+        },
+        "damageDealt": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "damageTaken": {
+          "type": "integer",
+          "format": "int32"
         }
       }
     },

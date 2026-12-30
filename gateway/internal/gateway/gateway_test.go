@@ -118,7 +118,7 @@ func (fakeRecord) GetPlayerStats(_ context.Context, req *recordv1.GetPlayerStats
 	if req.GetPlayerId() != "p1" {
 		return &recordv1.GetPlayerStatsResponse{}, nil
 	}
-	return &recordv1.GetPlayerStatsResponse{Matches: 2, Wins: 1, Eliminations: 7, Deaths: 4}, nil
+	return &recordv1.GetPlayerStatsResponse{Matches: 2, Wins: 1, Eliminations: 7, Deaths: 4, DamageDealt: 900, DamageTaken: 500}, nil
 }
 
 type fixture struct {
@@ -234,8 +234,8 @@ func TestClientsCannotSaveMatches(t *testing.T) {
 func TestGetPlayerStats(t *testing.T) {
 	f := newFixture(t, time.Second)
 	for player, want := range map[string]map[string]any{
-		"p1":     {"matches": 2.0, "wins": 1.0, "eliminations": 7.0, "deaths": 4.0},
-		"nobody": {"matches": 0.0, "wins": 0.0, "eliminations": 0.0, "deaths": 0.0},
+		"p1":     {"matches": 2.0, "wins": 1.0, "eliminations": 7.0, "deaths": 4.0, "damageDealt": 900.0, "damageTaken": 500.0},
+		"nobody": {"matches": 0.0, "wins": 0.0, "eliminations": 0.0, "deaths": 0.0, "damageDealt": 0.0, "damageTaken": 0.0},
 	} {
 		rec := f.do(t, http.MethodGet, "/v1/players/"+player+"/stats", "", nil)
 		if got := decode(t, rec); rec.Code != http.StatusOK || !maps.Equal(got, want) {

@@ -59,15 +59,15 @@ func TestStatsAddUpEveryMatch(t *testing.T) {
 	a, b := "a-"+rand.Text(), "b-"+rand.Text()
 
 	save(t, s, Match{ID: rand.Text(), GameMode: "elimination", Players: []PlayerResult{
-		{PlayerID: a, Won: true, Eliminations: 5, Deaths: 3},
-		{PlayerID: b, Won: false, Eliminations: 3, Deaths: 5},
+		{PlayerID: a, Won: true, Eliminations: 5, Deaths: 3, DamageDealt: 620, DamageTaken: 410},
+		{PlayerID: b, Won: false, Eliminations: 3, Deaths: 5, DamageDealt: 410, DamageTaken: 620},
 	}})
 	save(t, s, Match{ID: rand.Text(), GameMode: "elimination", Players: []PlayerResult{
-		{PlayerID: a, Won: false, Eliminations: 1, Deaths: 4},
+		{PlayerID: a, Won: false, Eliminations: 1, Deaths: 4, DamageDealt: 150, DamageTaken: 400},
 	}})
 
-	wantStats(t, s, a, Stats{Matches: 2, Wins: 1, Eliminations: 6, Deaths: 7})
-	wantStats(t, s, b, Stats{Matches: 1, Wins: 0, Eliminations: 3, Deaths: 5})
+	wantStats(t, s, a, Stats{Matches: 2, Wins: 1, Eliminations: 6, Deaths: 7, DamageDealt: 770, DamageTaken: 810})
+	wantStats(t, s, b, Stats{Matches: 1, Wins: 0, Eliminations: 3, Deaths: 5, DamageDealt: 410, DamageTaken: 620})
 }
 
 // 게임 서버가 같은 결과를 동시에 여러 번 보내도 한 번만 센다.

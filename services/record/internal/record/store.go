@@ -26,6 +26,8 @@ type PlayerResult struct {
 	Won          bool
 	Eliminations int
 	Deaths       int
+	DamageDealt  int
+	DamageTaken  int
 }
 
 // Stats는 플레이어의 모든 매치를 더한 전적이다.
@@ -34,6 +36,8 @@ type Stats struct {
 	Wins         int
 	Eliminations int
 	Deaths       int
+	DamageDealt  int
+	DamageTaken  int
 }
 
 // Store는 매치 결과를 PostgreSQL에 둔다.
@@ -68,8 +72,9 @@ func (s *Store) Save(ctx context.Context, m Match) error {
 		}
 		for _, p := range m.Players {
 			if _, err := tx.Exec(ctx,
-				`INSERT INTO match_players (player_id, match_id, won, eliminations, deaths) VALUES ($1, $2, $3, $4, $5)`,
-				p.PlayerID, m.ID, p.Won, p.Eliminations, p.Deaths); err != nil {
+				`INSERT INTO match_players (player_id, match_id, won, eliminations, deaths, damage_dealt, damage_taken)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				p.PlayerID, m.ID, p.Won, p.Eliminations, p.Deaths, p.DamageDealt, p.DamageTaken); err != nil {
 				return fmt.Errorf("player %s: %w", p.PlayerID, err)
 			}
 		}
@@ -88,10 +93,12 @@ func (s *Store) Stats(ctx context.Context, playerID string) (Stats, error) {
 		SELECT count(*),
 		       count(*) FILTER (WHERE won),
 		       coalesce(sum(eliminations), 0),
-		       coalesce(sum(deaths), 0)
+		       coalesce(sum(deaths), 0),
+		       coalesce(sum(damage_dealt), 0),
+		       coalesce(sum(damage_taken), 0)
 		FROM match_players
 		WHERE player_id = $1`, playerID).
-		Scan(&st.Matches, &st.Wins, &st.Eliminations, &st.Deaths)
+		Scan(&st.Matches, &st.Wins, &st.Eliminations, &st.Deaths, &st.DamageDealt, &st.DamageTaken)
 	if err != nil {
 		return Stats{}, fmt.Errorf("stats of player %s: %w", playerID, err)
 	}

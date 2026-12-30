@@ -37,6 +37,8 @@ func (s *Server) SaveMatch(ctx context.Context, req *recordv1.SaveMatchRequest) 
 			Won:          p.GetWon(),
 			Eliminations: int(p.GetEliminations()),
 			Deaths:       int(p.GetDeaths()),
+			DamageDealt:  int(p.GetDamageDealt()),
+			DamageTaken:  int(p.GetDamageTaken()),
 		})
 	}
 	if err := s.store.Save(ctx, m); err != nil {
@@ -59,6 +61,8 @@ func (s *Server) GetPlayerStats(ctx context.Context, req *recordv1.GetPlayerStat
 		Wins:         int32(st.Wins),
 		Eliminations: int32(st.Eliminations),
 		Deaths:       int32(st.Deaths),
+		DamageDealt:  int32(st.DamageDealt),
+		DamageTaken:  int32(st.DamageTaken),
 	}, nil
 }
 
@@ -81,7 +85,7 @@ func validate(req *recordv1.SaveMatchRequest) error {
 			return fmt.Errorf("invalid player_id %q", id)
 		case seen[id]:
 			return fmt.Errorf("player %s appears twice", id)
-		case p.GetEliminations() < 0 || p.GetDeaths() < 0:
+		case min(p.GetEliminations(), p.GetDeaths(), p.GetDamageDealt(), p.GetDamageTaken()) < 0:
 			return fmt.Errorf("player %s has a negative score", id)
 		}
 		seen[id] = true

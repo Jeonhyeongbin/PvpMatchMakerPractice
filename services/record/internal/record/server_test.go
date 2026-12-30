@@ -20,6 +20,8 @@ func TestSaveMatchRejectsInvalidRequests(t *testing.T) {
 		"duplicate":       {MatchId: "m", GameMode: "elimination", Players: []*recordv1.PlayerResult{a, a}},
 		"negative kills":  {MatchId: "m", GameMode: "elimination", Players: []*recordv1.PlayerResult{{PlayerId: "a", Eliminations: -1}}},
 		"negative deaths": {MatchId: "m", GameMode: "elimination", Players: []*recordv1.PlayerResult{{PlayerId: "a", Deaths: -1}}},
+		"negative dealt":  {MatchId: "m", GameMode: "elimination", Players: []*recordv1.PlayerResult{{PlayerId: "a", DamageDealt: -1}}},
+		"negative taken":  {MatchId: "m", GameMode: "elimination", Players: []*recordv1.PlayerResult{{PlayerId: "a", DamageTaken: -1}}},
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
