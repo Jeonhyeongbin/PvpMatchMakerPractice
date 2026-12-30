@@ -1,0 +1,77 @@
+# 전적 서비스 배포 매니페스트. 데디서버가 보낸 매치 결과를 PostgreSQL에 저장하고, 게이트웨이에 전적을 돌려준다.
+#
+# PostgreSQL보다 먼저 뜨면 종료했다가 Kubernetes가 다시 띄울 때 연결된다.
+# 상태는 PostgreSQL에만 있으므로 replicas를 늘려도 된다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: record
+  namespace: default
+  labels:
+    app: record
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: record
+  template:
+    metadata:
+      labels:
+        app: record
+    spec:
+      automountServiceAccountToken: false
+      # 종료 신호 후 저장 중인 결과를 마무리할 시간 (전적 서비스의 종료 대기는 10초).
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: record
+          image: "{{ .Values.recordImage }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            # postgres.yaml의 Service
+            - name: RECORD_DB
+              value: postgres://postgres@postgres:5432/postgres
+          ports:
+            - name: grpc
+              containerPort: 9091
+            - name: http
+              containerPort: 8082
+          readinessProbe:
+            grpc:
+              port: 9091
+            periodSeconds: 5
+          livenessProbe:
+            grpc:
+              port: 9091
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532 # distroless nonroot
+            capabilities:
+              drop: ["ALL"]
+---
+# 게이트웨이는 record:9091(gRPC)로 전적을 조회하고, 데디서버는 record:8082(HTTP)로 매치 결과를 보낸다.
+# 결과를 보낸 것이 정말 데디서버인지는 확인하지 않으므로 클러스터 밖으로 열지 않는다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: record
+  namespace: default
+spec:
+  type: ClusterIP
+  selector:
+    app: record
+  ports:
+    - name: grpc
+      port: 9091
+      targetPort: grpc
+    - name: http
+      port: 8082
+      targetPort: http

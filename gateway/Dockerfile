@@ -13,7 +13,7 @@ COPY gateway/ gateway/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gateway ./gateway/cmd/gateway
 
 # 셸도 없는 최소 이미지. nonroot 사용자(UID 65532)로 실행한다.
-# 설정은 환경 변수로만 받는다(GATEWAY_ADDR, MATCHMAKER_ADDR).
+# 설정은 환경 변수로만 받는다(GATEWAY_ADDR, MATCHMAKER_ADDR, RECORD_ADDR).
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/gateway /gateway
 

@@ -33,7 +33,7 @@ func TestLoadShippedConfig(t *testing.T) {
 }
 
 // manifestObject는 테스트가 배포 매니페스트에서 보는 필드만 담는다.
-// Service(spec.ports), Deployment(spec.template의 컨테이너 포트와 환경 변수), Fleet(spec.template의 게임 포트), ConfigMap(data)을 한 모양으로 읽는다.
+// Service(spec.ports), Deployment(spec.template의 컨테이너), Fleet(spec.template의 게임 포트와, 한 겹 더 안쪽의 컨테이너), ConfigMap(data)을 한 모양으로 읽는다.
 type manifestObject struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
@@ -50,19 +50,41 @@ type manifestObject struct {
 				Ports []struct {
 					Name string `json:"name"`
 				} `json:"ports"`
-				Containers []struct {
-					Env []struct {
-						Name  string `json:"name"`
-						Value string `json:"value"`
-					} `json:"env"`
-					Ports []struct {
-						Name          string `json:"name"`
-						ContainerPort int    `json:"containerPort"`
-					} `json:"ports"`
-				} `json:"containers"`
+				Containers []manifestContainer `json:"containers"`
+				Template   struct {
+					Spec struct {
+						Containers []manifestContainer `json:"containers"`
+					} `json:"spec"`
+				} `json:"template"`
 			} `json:"spec"`
 		} `json:"template"`
 	} `json:"spec"`
+}
+
+type manifestContainer struct {
+	Env []struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	} `json:"env"`
+	Ports []struct {
+		Name          string `json:"name"`
+		ContainerPort int    `json:"containerPort"`
+	} `json:"ports"`
+}
+
+// envValue는 컨테이너의 환경 변수 name의 값이다. 없으면 ""이다.
+func envValue(objs []manifestObject, name string) string {
+	for _, o := range objs {
+		pod := o.Spec.Template.Spec
+		for _, c := range slices.Concat(pod.Containers, pod.Template.Spec.Containers) {
+			for _, e := range c.Env {
+				if e.Name == name {
+					return e.Value
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // readManifest는 deploy/chart/templates/<file>의 문서들을 읽는다.
@@ -276,17 +298,7 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 
 // 게이트웨이 매니페스트의 매치메이커 주소가 매치메이커 Service의 gRPC 포트와 맞는지 확인한다.
 func TestGatewayManifestPointsToMatchmaker(t *testing.T) {
-	var addr string
-	for _, o := range readManifest(t, "gateway.yaml") {
-		for _, c := range o.Spec.Template.Spec.Containers {
-			for _, e := range c.Env {
-				if e.Name == "MATCHMAKER_ADDR" {
-					addr = e.Value
-				}
-			}
-		}
-	}
-
+	addr := envValue(readManifest(t, "gateway.yaml"), "MATCHMAKER_ADDR")
 	matchmaker := readManifest(t, "matchmaker.yaml")
 	if !slices.Contains(serviceAddrs(matchmaker), addr) {
 		t.Fatalf("MATCHMAKER_ADDR = %q, want one of %v", addr, serviceAddrs(matchmaker))
@@ -294,5 +306,31 @@ func TestGatewayManifestPointsToMatchmaker(t *testing.T) {
 	_, port, _ := strings.Cut(addr, ":")
 	if got, want := port, strings.TrimPrefix(loadDeployConfig(t).GRPCAddr, ":"); got != want {
 		t.Errorf("MATCHMAKER_ADDR port = %s, matchmaker grpcAddr port = %s", got, want)
+	}
+}
+
+// 게이트웨이와 데디서버가 부르는 전적 서비스 주소, 전적 서비스가 접속하는 DB 주소가 매니페스트의 Service와 맞는지 확인한다.
+// 데디서버의 주소가 틀리면 매치는 정상으로 끝나고 결과만 사라져서 알아차리기 어렵다.
+func TestDeployRecordAddressesMatchServices(t *testing.T) {
+	for _, c := range []struct{ file, env, service, port string }{
+		{"gateway.yaml", "RECORD_ADDR", "record.yaml", "grpc"},
+		{"lyra-fleet.yaml", "RECORD_URL", "record.yaml", "http"},
+		{"record.yaml", "RECORD_DB", "postgres.yaml", "postgres"},
+	} {
+		addr := envValue(readManifest(t, c.file), c.env)
+		if u, err := url.Parse(addr); err == nil && u.Host != "" {
+			addr = u.Host // http://record:8082 → record:8082
+		}
+		var want string
+		for _, o := range readManifest(t, c.service) {
+			for _, p := range o.Spec.Ports {
+				if p.TargetPort == c.port {
+					want = fmt.Sprintf("%s:%d", o.Metadata.Name, p.Port)
+				}
+			}
+		}
+		if want == "" || addr != want {
+			t.Errorf("%s: %s points to %q, want %q (the %s port of %s)", c.file, c.env, addr, want, c.port, c.service)
+		}
 	}
 }

@@ -5,6 +5,7 @@
 matchmakerImage: matchmaker:dev
 omCoreImage: om-core:dev
 gatewayImage: gateway:dev
+recordImage: record:dev
 lyraServerImage: lyra-server:dev
 
 # 클라이언트에 노드 IP 대신 줄 게임 서버 주소. 노드 IP로 바로 접속되는 환경에서는 ""로 비운다.

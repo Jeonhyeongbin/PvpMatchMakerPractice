@@ -139,13 +139,14 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 | 값 | 어디서 읽나 |
 |---|---|
 | 매치 ID, 게임 모드 | 매치메이커가 할당할 때 GameServer에 붙인 어노테이션과 라벨 |
-| 처치, 죽음 | Lyra가 `ALyraPlayerState`에 쌓은 점수(`ShooterGame.Score.Eliminations`, `ShooterGame.Score.Deaths`) |
+| 처치, 죽음 | Lyra가 `ALyraPlayerState`에 쌓은 점수(`ShooterGame.Score.Eliminations`, `ShooterGame.Score.Deaths`). 다른 팀에게 당한 것만 센다(자폭은 세지 않는다) |
 | 승패 | 팀 점수(`ULyraTeamSubsystem`)가 가장 높은 팀이 이긴다. 동점이면 이긴 사람이 없다 |
 
 - 맵을 다시 열기 직전(`FWorldDelegates::OnSeamlessTravelStart`)에 읽는다. 맵을 옮기면 점수가 사라진다.
 - 응답을 받은 뒤에 종료한다. 5초 안에 응답이 없으면 포기하고 종료한다. 다시 보내지 않으며, 보내려던 결과는 서버 로그에 남는다.
 - 매치가 끝날 때 접속해 있는 플레이어만 보낸다. 도중에 나간 플레이어의 점수는 Lyra가 바로 지운다.
-- 전적 서비스 주소는 환경 변수 `RECORD_URL`(예: `http://127.0.0.1:8082`)로 받는다. 없으면 보내지 않고 종료한다.
+- 플레이어 ID는 아직 엔진이 PC 단위로 만든다. PC에서 처음 켠 클라이언트는 다시 켜도 ID가 같아 전적이 이어지고, 함께 켠 두 번째 클라이언트는 켤 때마다 ID가 바뀐다. 로그인을 만들면 바뀌지 않는다.
+- 전적 서비스 주소는 환경 변수 `RECORD_URL`(예: `http://127.0.0.1:8082`)로 받는다. 없으면 보내지 않고 종료한다. Fleet에서는 `lyra-fleet.yaml`이 넣어 준다.
 - 승패는 `elimination`(팀 데스매치) 기준이다. 점령전처럼 다른 점수로 이기는 모드를 추가하면 함께 고쳐야 한다.
 
 minikube 없이 확인하려면 로컬 SDK 서버에 명단이 있는 GameServer 파일을 주고(`-f`), `POST http://127.0.0.1:9358/allocate`로 할당된 상태를 만든다.

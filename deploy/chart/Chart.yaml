@@ -1,4 +1,4 @@
 apiVersion: v2
 name: lyra
-description: Lyra 데디서버 Fleet과 매치메이커, 게이트웨이, om-core, Redis
+description: Lyra 데디서버 Fleet과 매치메이커, 게이트웨이, 전적 서비스, om-core, Redis, PostgreSQL
 version: 0.1.0

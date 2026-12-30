@@ -10,6 +10,8 @@ Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은
 | `chart/templates/om-core.yaml` | 매칭 대기열(om-core). memory 모드 한 대 Deployment(업데이트는 Recreate), Service(ClusterIP, 50581) | 작성됨 |
 | `chart/templates/matchmaker.yaml` | 매치메이커(Go) Deployment, Service(ClusterIP, om-core가 부르는 MMF 50502 포함), RBAC(할당 권한만), ConfigMap. | 작성됨 |
 | `chart/templates/gateway.yaml` | API 게이트웨이(Go) Deployment, Service(ClusterIP, 8080). 인증이 없는 동안은 클러스터 밖으로 열지 않는다 | 작성됨 |
+| `chart/templates/postgres.yaml` | 매치 결과 저장소. PostgreSQL 한 대 StatefulSet(디스크 1Gi), Service(5432) | 작성됨 |
+| `chart/templates/record.yaml` | 전적 서비스(Go) Deployment, Service(ClusterIP. gRPC 9091은 게이트웨이가, HTTP 8082는 데디서버가 부른다) | 작성됨 |
 | `chart/templates/lyra-fleet.yaml` | Lyra 데디서버 Fleet. `elimination` 모드만 있고 `controlpoints`는 아직 없다 | 작성됨 |
 | `chart/templates/lyra-fleetautoscaler.yaml` | Lyra 서버 수 자동 조절(FleetAutoscaler, Buffer 정책). 빈 서버를 2대 남기고, 전체는 5대까지 | 작성됨 |
 | `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | M6 |
@@ -47,6 +49,7 @@ kubectl -n agones-system set env deploy/agones-controller MIN_PORT=7000 MAX_PORT
 minikube image build -t matchmaker:dev -f services/matchmaker/Dockerfile .
 minikube image build -t om-core:dev -f deploy/om-core/Dockerfile .
 minikube image build -t gateway:dev -f gateway/Dockerfile .
+minikube image build -t record:dev -f services/record/Dockerfile .
 ```
 
 minikube 안에서 기본 이미지를 받지 못하면(`ERROR: failed to solve`) PC에서 `docker build`로 만들고, 아래 Lyra 서버처럼 파일로 옮긴다. 이때도 명령은 성공한 것처럼 끝나므로 출력을 확인한다.
@@ -86,6 +89,7 @@ kubectl get gameservers
 |---|---|
 | yaml이나 `values.yaml`을 고친 뒤 반영 | `helm upgrade lyra deploy/chart` |
 | 모두 지우기 | `helm uninstall lyra` |
+| 저장된 전적까지 지우기 | 위 명령 뒤에 `kubectl delete pvc data-postgres-0` |
 
 값은 `values.yaml`을 고쳐서 바꾼다. `--set`으로 바꾼 값은 다음 `helm upgrade`에도 남아 `values.yaml`보다 먼저 쓰인다(`--reset-values`로 되돌린다).
 
@@ -101,6 +105,15 @@ Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`max
 
 매치가 끝나거나 60초 동안 아무도 없으면 서버가 스스로 종료하고, Fleet이 새 서버로 채운다.
 
+매치가 끝나면 전적이 저장된다. 플레이어 ID를 모르면 DB에서 찾고, 게이트웨이로 조회한다.
+
+```powershell
+kubectl exec postgres-0 -- psql -h 127.0.0.1 -U postgres -c "select * from match_players"
+```
+```powershell
+curl.exe -s http://127.0.0.1:8080/v1/players/<플레이어 ID>/stats
+```
+
 서버 수는 `values.yaml`의 `bufferSize`와 `maxReplicas`에 따라 Agones가 30초마다 맞춘다. 서버가 늘고 주는 것은 `kubectl get fleet -w`로 본다.
 
 | 사용 중인 서버 | 전체 서버 (사용 중 + 빈 서버 2대, 최대 5대) |
@@ -113,8 +126,8 @@ Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`max
 
 ### 참고
 
-모두 한꺼번에 뜨므로 순서는 정해져 있지 않다. 매치메이커가 Redis보다 먼저 뜨면 종료했다가 Kubernetes가 다시 띄울 때 연결된다. om-core가 늦게 뜨면 그동안 `CreateTicket`이 실패한다.
-매치메이커 설정의 주소(`redis.addr`, `openMatch.addr`, `openMatch.mmfHost`·`mmfPort`)와 게이트웨이의 `MATCHMAKER_ADDR`가 각 매니페스트의 Service와 맞는지, `fleetSelector`와 `portName`이 Fleet과 맞는지는 `services/matchmaker/internal/config`의 테스트가 확인한다.
+모두 한꺼번에 뜨므로 순서는 정해져 있지 않다. 매치메이커가 Redis보다, 전적 서비스가 PostgreSQL보다 먼저 뜨면 종료했다가 Kubernetes가 다시 띄울 때 연결된다. 그래서 설치 직후 `RESTARTS`가 1~2번 올라가는 것은 정상이다. om-core가 늦게 뜨면 그동안 `CreateTicket`이 실패한다.
+매치메이커 설정의 주소(`redis.addr`, `openMatch.addr`, `openMatch.mmfHost`·`mmfPort`)와 게이트웨이의 `MATCHMAKER_ADDR`·`RECORD_ADDR`, Fleet의 `RECORD_URL`, 전적 서비스의 `RECORD_DB`가 각 매니페스트의 Service와 맞는지, `fleetSelector`와 `portName`이 Fleet과 맞는지는 `services/matchmaker/internal/config`의 테스트가 확인한다.
 
 ## 환경별 값
 
@@ -123,9 +136,10 @@ Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`max
 | 항목 | minikube | GKE |
 |---|---|---|
 | Redis | 클러스터 안 Redis 한 대(`redis.yaml`), 비밀번호 없음 | 관리형 Redis(Cluster 모드 끔). 비밀번호는 매치메이커의 `REDIS_PASSWORD` 환경 변수로 |
+| PostgreSQL | 클러스터 안 한 대(`postgres.yaml`), 비밀번호 없음 | 관리형 PostgreSQL. 접속 주소(`RECORD_DB`)는 Secret으로 |
 | om-core | memory 모드 한 대. 다시 뜨면 대기 티켓을 잊는다(그 티켓은 조회할 때 대기 시간이 지나 `EXPIRED`) | redis 모드(`OM_REDIS_WRITE_HOST`, `OM_REDIS_READ_HOST`)로 바꿔 여러 대. GKE 단계에서 정한다 |
 | 매치메이커 노출 | 클러스터 내부(ClusterIP). 직접 호출은 `kubectl port-forward` | 클러스터 내부. 외부 요청은 API 게이트웨이가 받음 |
 | Quilkin 노출 | NodePort | UDP LoadBalancer |
-| 이미지 | `minikube image build` (매치메이커, om-core, 게이트웨이), `minikube image load` (Lyra 서버) | Artifact Registry. Lyra 이미지는 반드시 비공개(EULA) |
+| 이미지 | `minikube image build` (매치메이커, om-core, 게이트웨이, 전적 서비스), `minikube image load` (Lyra 서버) | Artifact Registry. Lyra 이미지는 반드시 비공개(EULA) |
 | 클라이언트에 주는 게임 서버 주소 | `127.0.0.1`(`routing.direct.publicHost`)과 Agones가 준 포트 | 비워서 노드의 외부 IP를 그대로. M6부터는 Quilkin 프록시 주소 |
 | 게임 서버 노드 | minikube 노드 1개 | Spot VM 노드 풀 |
