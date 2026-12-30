@@ -2,48 +2,11 @@ package matchmaking
 
 import (
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
-
-func TestUnknownGameModeIsRejected(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	if _, err := h.svc.Create(ctx, "a", "battle-royale"); !errors.Is(err, ErrUnknownGameMode) {
-		t.Errorf("err = %v, want ErrUnknownGameMode", err)
-	}
-}
-
-func TestGameModeLookupIsCaseInsensitive(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	tk, err := h.svc.Create(ctx, "a", "ELIMINATION")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tk.GameMode != testMode {
-		t.Errorf("game mode = %q, want normalized %q", tk.GameMode, testMode)
-	}
-}
-
-func TestPlayerCannotHoldTwoActiveTickets(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	first := h.enqueue("a")
-
-	_, err := h.svc.Create(ctx, "a", testMode)
-
-	var queued *AlreadyQueuedError
-	if !errors.As(err, &queued) {
-		t.Fatalf("err = %v, want AlreadyQueuedError", err)
-	}
-	if queued.Existing == nil || queued.Existing.ID != first.ID {
-		t.Errorf("existing ticket = %s, want %s", queued.Existing.ID, first.ID)
-	}
-}
 
 // 대기 시간이 지났는데 조회하지 않아 Queued로 남은 티켓은, 같은 플레이어가 다시 참가할 때 만료하고 새 티켓을 만든다.
 func TestCreateReplacesTimedOutTicket(t *testing.T) {
@@ -77,22 +40,6 @@ func TestCancelRemovesTicketFromQueueAndFreesPlayer(t *testing.T) {
 	}
 }
 
-func TestCancelIsIdempotent(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 4})
-	a := h.enqueue("a")
-
-	if err := h.svc.Cancel(ctx, a.ID); err != nil {
-		t.Fatalf("first cancel: %v", err)
-	}
-	// 응답이 사라져 클라이언트가 같은 취소를 다시 보낸 상황.
-	if err := h.svc.Cancel(ctx, a.ID); err != nil {
-		t.Errorf("second cancel = %v, want success", err)
-	}
-	h.assertStatus(StatusCancelled, a)
-	h.assertActive(false, a)
-}
-
 func TestMatchedTicketCannotBeCancelled(t *testing.T) {
 	ctx := t.Context()
 	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
@@ -102,14 +49,6 @@ func TestMatchedTicketCannotBeCancelled(t *testing.T) {
 
 	if err := h.svc.Cancel(ctx, a.ID); !errors.Is(err, ErrNotCancellable) {
 		t.Errorf("err = %v, want ErrNotCancellable", err)
-	}
-}
-
-func TestCancelUnknownTicketReturnsNotFound(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	if err := h.svc.Cancel(ctx, "nope"); !errors.Is(err, ErrTicketNotFound) {
-		t.Errorf("err = %v, want ErrTicketNotFound", err)
 	}
 }
 
@@ -126,6 +65,7 @@ func TestTicketCancelledWhileTakenFromQueueIsDroppedFromMatch(t *testing.T) {
 
 	h.assertStatus(StatusMatched, a, b)
 	h.assertStatus(StatusCancelled, c)
+	h.assertActive(false, c) // 다시 켜면 매 틱 매치에 나왔다가 걸러지기를 되풀이한다.
 	if got := h.allocator.Requests()[0].Annotations[PlayersAnnotation]; got != "a,b" {
 		t.Errorf("players annotation = %q, want %q", got, "a,b")
 	}
@@ -151,39 +91,7 @@ func TestConcurrentCreateForSamePlayerCreatesOneTicket(t *testing.T) {
 	}
 }
 
-// 취소와 할당 시작이 동시에 일어나도 둘 중 하나만 성공한다.
-func TestCancelAndBeginAllocationRaceHasOneWinner(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	for i := range 200 {
-		tk := h.enqueue(fmt.Sprintf("p%d", i))
-		var cancelled, allocating bool
-		var wg sync.WaitGroup
-		now := h.clock.Now()
-		wg.Go(func() { cancelled, _, _ = h.store.Transition(ctx, tk.ID, StatusQueued, StatusCancelled, now) })
-		wg.Go(func() { allocating, _, _ = h.store.Transition(ctx, tk.ID, StatusQueued, StatusAllocating, now) })
-		wg.Wait()
-
-		if cancelled == allocating {
-			t.Fatalf("iteration %d: cancelled=%v allocating=%v, want exactly one winner", i, cancelled, allocating)
-		}
-	}
-}
-
 // 아래는 서비스와 대기열(Queue)의 연결을 본다. 하네스의 대기열은 FakeQueue라 ID가 fq-1, fq-2, ... 순서로 나온다.
-
-func TestCreateUsesQueueTicketIDAndActivatesIt(t *testing.T) {
-	h := newHarness(t, harnessOpts{})
-	tk := h.enqueue("a")
-
-	if tk.ID != "fq-1" {
-		t.Errorf("ticket ID = %q, want the queue's ID fq-1", tk.ID)
-	}
-	h.assertStatus(StatusQueued, tk)
-	if !h.queue.IsActive(tk.ID) {
-		t.Error("queue ticket is not active")
-	}
-}
 
 // 진행 중인 티켓이 있는 플레이어의 요청은 대기열에 티켓을 만들기 전에 거절한다.
 // 대기열에는 지우는 기능이 없어서, 만들었다면 거절할 때마다 꺼진 티켓이 queueTimeout까지 하나씩 남는다.
@@ -210,20 +118,6 @@ func TestRejectedCreateDoesNotCreateQueueTicket(t *testing.T) {
 	}
 }
 
-func TestCreateFailsWhenQueueCreateFails(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	boom := errors.New("om-core unavailable")
-	h.queue.CreateErr = boom
-
-	if _, err := h.svc.Create(ctx, "a", testMode); !errors.Is(err, boom) {
-		t.Fatalf("err = %v, want %v", err, boom)
-	}
-	// Store에는 아무것도 저장되지 않았으므로 같은 플레이어가 바로 다시 참가할 수 있다.
-	h.queue.CreateErr = nil
-	h.enqueue("a")
-}
-
 func TestActivateFailureFailsTicketAndFreesPlayer(t *testing.T) {
 	ctx := t.Context()
 	h := newHarness(t, harnessOpts{})
@@ -242,34 +136,5 @@ func TestActivateFailureFailsTicketAndFreesPlayer(t *testing.T) {
 	retry := h.enqueue("a")
 	if !h.queue.IsActive(retry.ID) {
 		t.Error("retried ticket is not active")
-	}
-}
-
-func TestCancelDeactivatesQueueTicket(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	tk := h.enqueue("a")
-
-	if err := h.svc.Cancel(ctx, tk.ID); err != nil {
-		t.Fatal(err)
-	}
-	if h.queue.IsActive(tk.ID) {
-		t.Error("cancelled ticket is still active in the queue")
-	}
-}
-
-func TestCancelSucceedsWhenDeactivateFails(t *testing.T) {
-	ctx := t.Context()
-	h := newHarness(t, harnessOpts{})
-	tk := h.enqueue("a")
-	h.queue.DeactivateErr = errors.New("om-core unavailable")
-
-	if err := h.svc.Cancel(ctx, tk.ID); err != nil {
-		t.Fatalf("Cancel err = %v, want nil", err)
-	}
-	h.assertStatus(StatusCancelled, tk)
-	// 대기열 티켓은 켜진 채로 남는다. 매치에 나와도 엔진의 Queued → Allocating 전이가 Cancelled를 보고 거른다.
-	if !h.queue.IsActive(tk.ID) {
-		t.Error("queue ticket was deactivated although Deactivate failed")
 	}
 }

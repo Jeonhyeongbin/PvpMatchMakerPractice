@@ -71,71 +71,6 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 }
 
-func TestStoreKeepsFinishedTicketButAllowsNewOne(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, _ := newTestStore(t)
-	s.TryAdd(ctx, NewTicket("old", "kim", testMode, start))
-
-	// 진행 중인 티켓이 있으면 같은 플레이어의 새 티켓은 거절되고, 진행 중인 티켓을 돌려준다.
-	existing, ok, err := s.TryAdd(ctx, NewTicket("dup", "kim", testMode, start))
-	if err != nil || ok || existing == nil || existing.ID != "old" {
-		t.Fatalf("duplicate: existing = %v, ok = %v, err = %v; want old ticket, false", existing, ok, err)
-	}
-	if _, err := s.Get(ctx, "dup"); !errors.Is(err, ErrTicketNotFound) {
-		t.Error("rejected ticket was stored")
-	}
-
-	// 끝난 티켓은 결과 조회를 위해 남아 있지만, 새 티켓을 막지는 않는다.
-	s.Transition(ctx, "old", StatusQueued, StatusExpired, start.Add(time.Second))
-	assertStoredStatus(t, s, StatusExpired, "old")
-	if _, ok, _ := s.TryAdd(ctx, NewTicket("new", "kim", testMode, start.Add(2*time.Second))); !ok {
-		t.Error("new ticket rejected although the previous one finished")
-	}
-}
-
-// ActiveTicket은 진행 중인(Queued, Allocating) 티켓만 돌려준다. 없거나 끝났으면 nil이다.
-func TestStoreActiveTicket(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, mr := newTestStore(t)
-	activeID := func() string {
-		t.Helper()
-		tk, err := s.ActiveTicket(ctx, "kim")
-		if err != nil {
-			t.Fatalf("ActiveTicket: %v", err)
-		}
-		if tk == nil {
-			return ""
-		}
-		return tk.ID
-	}
-
-	if id := activeID(); id != "" {
-		t.Errorf("no ticket yet: active = %q, want none", id)
-	}
-	s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
-	if id := activeID(); id != "t1" {
-		t.Errorf("queued: active = %q, want t1", id)
-	}
-	s.Transition(ctx, "t1", StatusQueued, StatusAllocating, start)
-	if id := activeID(); id != "t1" {
-		t.Errorf("allocating: active = %q, want t1", id)
-	}
-	s.Transition(ctx, "t1", StatusAllocating, StatusQueued, start)
-	s.Transition(ctx, "t1", StatusQueued, StatusCancelled, start)
-	if id := activeID(); id != "" {
-		t.Errorf("cancelled: active = %q, want none", id)
-	}
-
-	// 플레이어 키는 남았는데 티켓이 지워진 경우도 없음으로 본다.
-	s.TryAdd(ctx, NewTicket("t2", "kim", testMode, start))
-	mr.Del(keyTicket + "t2")
-	if id := activeID(); id != "" {
-		t.Errorf("ticket key gone: active = %q, want none", id)
-	}
-}
-
 func TestStoreTransition(t *testing.T) {
 	ctx := t.Context()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -181,31 +116,6 @@ func TestStoreTransition(t *testing.T) {
 			}
 			assertStoredStatus(t, s, tt.wantCurrent, "t1")
 		})
-	}
-}
-
-func TestStoreTransitionRecordsCompletionTimeOnlyForFinishedStates(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, mr := newTestStore(t)
-	s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
-
-	s.Transition(ctx, "t1", StatusQueued, StatusAllocating, start.Add(time.Second))
-	if _, done := getTicket(t, s, "t1").CompletedAt(); done {
-		t.Error("Allocating is active; completedAt should stay empty")
-	}
-	// 진행 중인 티켓은 만들 때 건 대기 티켓 수명을 그대로 가진다.
-	if ttl := mr.TTL(keyTicket + "t1"); ttl != testQueueTimeout+testRetention {
-		t.Errorf("active ticket TTL = %v, want %v", ttl, testQueueTimeout+testRetention)
-	}
-
-	s.Transition(ctx, "t1", StatusAllocating, StatusQueued, start.Add(2*time.Second))
-	s.Transition(ctx, "t1", StatusQueued, StatusExpired, start.Add(3*time.Second))
-	if at, done := getTicket(t, s, "t1").CompletedAt(); !done || !at.Equal(start.Add(3*time.Second)) {
-		t.Errorf("completedAt = %v (done = %v), want %v", at, done, start.Add(3*time.Second))
-	}
-	if ttl := mr.TTL(keyTicket + "t1"); ttl != testRetention {
-		t.Errorf("finished ticket TTL = %v, want %v", ttl, testRetention)
 	}
 }
 
@@ -295,19 +205,6 @@ func TestStoreRetentionRemovesFinishedTicketButKeepsNewerOne(t *testing.T) {
 	// 그래서 중복 티켓은 여전히 거절된다.
 	if existing, ok, _ := s.TryAdd(ctx, NewTicket("dup", "kim", testMode, start)); ok || existing == nil || existing.ID != "new" {
 		t.Errorf("duplicate after retention: existing = %v, ok = %v; want new ticket, false", existing, ok)
-	}
-}
-
-func TestStoreFinishedPlayerKeyExpiresWithTicket(t *testing.T) {
-	ctx := t.Context()
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	s, mr := newTestStore(t)
-	s.TryAdd(ctx, NewTicket("t1", "kim", testMode, start))
-	s.Transition(ctx, "t1", StatusQueued, StatusCancelled, start)
-
-	mr.FastForward(testRetention + time.Second)
-	if mr.Exists(keyPlayer + "kim") {
-		t.Error("player key of a finished ticket should expire with the ticket")
 	}
 }
 

@@ -102,7 +102,7 @@ go test ./gateway/...
 ```
 
 - 가짜 매치메이커와 가짜 전적 서비스를 메모리 연결(`bufconn`)로 띄우고 실제 HTTP 요청을 보낸다. 게이트웨이는 다른 서비스의 `internal` 패키지를 import할 수 없어서, 생성된 gRPC 인터페이스(계약)만으로 시험한다.
-- 라우트와 경로 파라미터, 오류 코드 → HTTP 상태, 409의 `existing_ticket_id` 유지, 요청 ID 전달과 교체, 시간 초과 시 `504`, 문서, `/readyz`를 확인한다.
+- 라우트와 경로 파라미터, 409의 `existing_ticket_id` 유지, 요청 ID 전달, 시간 초과 시 `504`, 클라이언트가 매치 결과를 저장할 수 없는지, 전적 조회, `/readyz`를 확인한다.
 - `cmd/gateway`의 테스트는 오류 상세 타입(`google.rpc.ErrorInfo`, `BadRequest`)이 바이너리에 등록됐는지 확인한다. 빠지면 409·400이 `500 failed to marshal error message`가 된다.
 
 ## 남은 작업

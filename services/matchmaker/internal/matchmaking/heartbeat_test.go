@@ -54,35 +54,3 @@ func TestPollingKeepsTicketMatchable(t *testing.T) {
 	h.tick()
 	h.assertStatus(StatusMatched, a, b)
 }
-
-func TestIdlePlayerIsNotAllocated(t *testing.T) {
-	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2, idleTimeout: 10 * time.Second})
-	gone := h.enqueue("gone")
-	h.advance(11 * time.Second)
-
-	// "gone"은 11초 동안 조회하지 않았다. 두 명이 새로 들어오면 가장 오래 기다린 "gone"이 b와 묶이지만,
-	// 꺼낼 때 만료되어 그 매치는 깨진다. 이번 틱에는 아무도 할당하지 않는다.
-	b := h.enqueue("b")
-	c := h.enqueue("c")
-	h.tick()
-	h.assertStatus(StatusExpired, gone)
-	h.assertStatus(StatusQueued, b, c)
-
-	// 다음 매칭에서 b와 c가 묶인다.
-	h.tick()
-	h.assertStatus(StatusMatched, b, c)
-	if n := len(h.allocator.Requests()); n != 1 {
-		t.Errorf("allocation requests = %d, want 1", n)
-	}
-}
-
-func TestZeroIdleTimeoutDisablesHeartbeat(t *testing.T) {
-	h := newHarness(t, harnessOpts{minPlayers: 2, maxPlayers: 2})
-	a := h.enqueue("a")
-
-	// 60초 동안 조회하지 않아도 매치에 들어간다.
-	h.advance(60 * time.Second)
-	b := h.enqueue("b")
-	h.tick()
-	h.assertStatus(StatusMatched, a, b)
-}

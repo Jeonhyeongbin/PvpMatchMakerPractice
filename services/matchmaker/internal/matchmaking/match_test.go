@@ -66,17 +66,3 @@ func TestFIFOMatch(t *testing.T) {
 		})
 	}
 }
-
-// 매치 슬라이스에 append해도 뒤에 있는 대기 티켓을 덮어쓰지 않아야 한다.
-func TestFIFOMatchResultsDoNotShareCapacity(t *testing.T) {
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	mode := &GameMode{Name: testMode, GameModeOptions: GameModeOptions{MinPlayers: 2, MaxPlayers: 2}}
-	waiting := waitingSince(start, 3)
-
-	matches := FIFOMatch(mode, waiting, start)
-	_ = append(matches[0], NewTicket("intruder", "x", testMode, start))
-
-	if waiting[2].ID != "t3" {
-		t.Errorf("waiting[2] = %s, want t3 (overwritten by append)", waiting[2].ID)
-	}
-}

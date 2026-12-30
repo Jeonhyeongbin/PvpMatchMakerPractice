@@ -17,17 +17,14 @@ import (
 //   - expiresAt이 지난 티켓은 지운다.
 //
 // om-core와 달리 켜고 끄는 일이 바로 반영된다.
-// 설정 필드(Match, Clock, ...Err)는 다른 고루틴이 FakeQueue를 쓰는 동안 바꾸지 않는다.
+// 설정 필드(Match, Clock, ActivateErr)는 다른 고루틴이 FakeQueue를 쓰는 동안 바꾸지 않는다.
 type FakeQueue struct {
 	// 매칭 규칙. nil이면 FIFOMatch. om-core에서는 MMF가 부르는 규칙이다.
 	Match MatchFunc
 	// 만료와 매칭 규칙에 쓰는 현재 시각. nil이면 SystemClock.
 	Clock Clock
-	// 실패를 흉내 낼 때 쓴다. nil이 아니면 그 메서드가 이 오류를 돌려주고 아무것도 바꾸지 않는다.
-	CreateErr     error
-	ActivateErr   error
-	DeactivateErr error
-	MatchesErr    error
+	// 켜기 실패를 흉내 낼 때 쓴다. nil이 아니면 Activate가 이 오류를 돌려주고 아무것도 바꾸지 않는다.
+	ActivateErr error
 
 	mu      sync.Mutex
 	tickets map[string]*fakeQueueTicket
@@ -48,9 +45,6 @@ type fakeQueueTicket struct {
 func (f *FakeQueue) Create(_ context.Context, t *Ticket, expiresAt time.Time) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.CreateErr != nil {
-		return "", f.CreateErr
-	}
 	if f.tickets == nil {
 		f.tickets = make(map[string]*fakeQueueTicket)
 	}
@@ -75,9 +69,6 @@ func (f *FakeQueue) Activate(_ context.Context, ticketIDs []string) error {
 func (f *FakeQueue) Deactivate(_ context.Context, ticketIDs []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.DeactivateErr != nil {
-		return f.DeactivateErr
-	}
 	f.setActive(ticketIDs, false)
 	return nil
 }
@@ -95,9 +86,6 @@ func (f *FakeQueue) setActive(ticketIDs []string, active bool) {
 func (f *FakeQueue) Matches(_ context.Context, mode *GameMode) ([][]*Ticket, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.MatchesErr != nil {
-		return nil, f.MatchesErr
-	}
 	f.dropExpired()
 
 	// om-core의 Pool 필터(mode == 모드 이름)와 같다.

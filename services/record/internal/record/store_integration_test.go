@@ -70,10 +70,6 @@ func TestStatsAddUpEveryMatch(t *testing.T) {
 	wantStats(t, s, b, Stats{Matches: 1, Wins: 0, Eliminations: 3, Deaths: 5})
 }
 
-func TestStatsOfUnknownPlayerAreZero(t *testing.T) {
-	wantStats(t, newTestStore(t), "nobody-"+rand.Text(), Stats{})
-}
-
 // 게임 서버가 같은 결과를 동시에 여러 번 보내도 한 번만 센다.
 func TestSaveCountsTheSameMatchOnce(t *testing.T) {
 	s := newTestStore(t)

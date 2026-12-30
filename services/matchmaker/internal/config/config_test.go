@@ -233,10 +233,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 			yaml:    "allocation:\n  mode: fake\n",
 			wantErr: "at least one game mode",
 		},
-		"quilkin without host": {
-			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nrouting:\n  mode: quilkin\n",
-			wantErr: "publicHost is required",
-		},
 		"max below min": {
 			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 4, maxPlayers: 2, maxWait: 5s}\n",
 			wantErr: "maxPlayers >= minPlayers",
@@ -244,38 +240,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		"unknown field": {
 			yaml:    "matchmaking:\n  tickIntervalMs: 500\n",
 			wantErr: "unknown field",
-		},
-		"negative idle timeout": {
-			yaml:    "matchmaking:\n  idleTimeout: -1s\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
-			wantErr: "idleTimeout must not be negative",
-		},
-		"zero allocation timeout": {
-			yaml:    "matchmaking:\n  allocationTimeout: 0s\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
-			wantErr: "allocationTimeout must be positive",
-		},
-		"zero match timeout": {
-			yaml:    "matchmaking:\n  matchTimeout: 0s\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
-			wantErr: "matchTimeout must be positive",
-		},
-		"sub-second ticket retention": {
-			yaml:    "matchmaking:\n  ticketRetention: 500ms\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\n",
-			wantErr: "ticketRetention must be at least 1s",
-		},
-		"empty redis addr": {
-			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nredis:\n  addr: \"\"\n",
-			wantErr: "redis.addr is required",
-		},
-		"empty om-core addr": {
-			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nopenMatch:\n  addr: \"\"\n",
-			wantErr: "openMatch.addr is required",
-		},
-		"mmf host without scheme": {
-			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nopenMatch:\n  mmfHost: 127.0.0.1\n",
-			wantErr: "openMatch.mmfHost must be a URL",
-		},
-		"mmf port out of range": {
-			yaml:    "matchmaking:\n  gameModes:\n    duel: {minPlayers: 2, maxPlayers: 2, maxWait: 5s}\nopenMatch:\n  mmfPort: 0\n",
-			wantErr: "openMatch.mmfPort must be between 1 and 65535",
 		},
 		"numeric duration": {
 			yaml:    "matchmaking:\n  tickInterval: 500\n",

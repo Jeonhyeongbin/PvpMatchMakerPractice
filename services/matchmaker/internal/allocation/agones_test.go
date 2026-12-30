@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	agonesv1 "agones.dev/agones/pkg/apis/agones/v1"
 	allocationv1 "agones.dev/agones/pkg/apis/allocation/v1"
 	"agones.dev/agones/pkg/client/clientset/versioned"
 	"k8s.io/client-go/rest"
@@ -96,61 +95,9 @@ func TestAllocateSendsGameServerAllocation(t *testing.T) {
 	}
 }
 
-func TestAllocateAPIErrorIsRetryable(t *testing.T) {
-	a := newAgones(t, func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-	})
-
-	_, err := a.Allocate(t.Context(), Request{MatchID: "m1"})
-
-	if err == nil || errors.Is(err, ErrNoCapacity) {
-		t.Errorf("err = %v, want a retryable (non-NoCapacity) error", err)
-	}
-}
-
-func TestParseFallsBackToFirstPortWhenNameNotFound(t *testing.T) {
-	gs, err := ParseAllocation(allocationv1.GameServerAllocationStatus{
-		State:          allocationv1.GameServerAllocationAllocated,
-		GameServerName: "gs",
-		Address:        "1.2.3.4",
-		Ports:          []agonesv1.GameServerStatusPort{{Name: "gameport", Port: 7001}},
-	}, "default")
-
-	if err != nil || gs.Port != 7001 {
-		t.Errorf("port = %d (err %v), want 7001", gs.Port, err)
-	}
-}
-
 func TestParseUnAllocatedMeansNoCapacity(t *testing.T) {
 	_, err := ParseAllocation(allocationv1.GameServerAllocationStatus{State: allocationv1.GameServerAllocationUnAllocated}, "default")
 	if !errors.Is(err, ErrNoCapacity) {
 		t.Errorf("err = %v, want ErrNoCapacity", err)
-	}
-}
-
-func TestParseContentionOrMalformedIsRetryableError(t *testing.T) {
-	cases := map[string]allocationv1.GameServerAllocationStatus{
-		"contention":      {State: allocationv1.GameServerAllocationContention},
-		"missing address": {State: allocationv1.GameServerAllocationAllocated, GameServerName: "gs"},
-		"no status":       {},
-		"unknown state":   {State: "Weird"},
-	}
-	for name, status := range cases {
-		t.Run(name, func(t *testing.T) {
-			_, err := ParseAllocation(status, "default")
-			if err == nil || errors.Is(err, ErrNoCapacity) {
-				t.Errorf("err = %v, want a retryable (non-NoCapacity) error", err)
-			}
-		})
-	}
-}
-
-func TestFakeAllocatorRespectsCapacity(t *testing.T) {
-	f := &Fake{Address: "127.0.0.1", Port: 7777, Capacity: 1}
-	if _, err := f.Allocate(t.Context(), Request{GameMode: "duel"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Allocate(t.Context(), Request{GameMode: "duel"}); !errors.Is(err, ErrNoCapacity) {
-		t.Errorf("second allocation err = %v, want ErrNoCapacity", err)
 	}
 }

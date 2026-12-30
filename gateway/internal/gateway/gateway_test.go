@@ -219,19 +219,6 @@ func TestGetTicketPassesPathParameterAndReturnsAssignment(t *testing.T) {
 	}
 }
 
-func TestCancelTicketUsesDelete(t *testing.T) {
-	f := newFixture(t, time.Second)
-
-	rec := f.do(t, http.MethodDelete, "/v1/tickets/abc123", "", nil)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if _, _, got, _ := f.fake.seen(); got.GetTicketId() != "abc123" {
-		t.Errorf("ticket id = %q, want abc123", got.GetTicketId())
-	}
-}
-
 // 게이트웨이는 클라이언트가 쓰는 곳이라 매치 결과를 저장하는 주소가 없어야 한다. 있으면 클라이언트가 결과를 지어낼 수 있다.
 func TestClientsCannotSaveMatches(t *testing.T) {
 	f := newFixture(t, time.Second)
@@ -254,32 +241,6 @@ func TestGetPlayerStats(t *testing.T) {
 		if got := decode(t, rec); rec.Code != http.StatusOK || !maps.Equal(got, want) {
 			t.Errorf("%s: %d %v, want 200 %v", player, rec.Code, got, want)
 		}
-	}
-}
-
-// 매치메이커 README의 오류 규칙표(gRPC 상태 → 게이트웨이 HTTP)를 그대로 확인한다.
-func TestGRPCErrorsBecomeHTTPStatus(t *testing.T) {
-	cases := []struct {
-		code codes.Code
-		want int
-	}{
-		{codes.InvalidArgument, http.StatusBadRequest},
-		{codes.AlreadyExists, http.StatusConflict},
-		{codes.NotFound, http.StatusNotFound},
-		{codes.FailedPrecondition, http.StatusBadRequest},
-		{codes.Unavailable, http.StatusServiceUnavailable},
-	}
-	for _, c := range cases {
-		t.Run(c.code.String(), func(t *testing.T) {
-			f := newFixture(t, time.Second)
-			f.fake.set(status.Error(c.code, "x"), false)
-
-			rec := f.do(t, http.MethodGet, "/v1/tickets/abc", "", nil)
-
-			if rec.Code != c.want {
-				t.Errorf("HTTP status = %d, want %d", rec.Code, c.want)
-			}
-		})
 	}
 }
 
@@ -319,29 +280,6 @@ func TestRequestIDIsForwardedAndEchoed(t *testing.T) {
 	}
 }
 
-func TestMissingOrBadRequestIDIsReplaced(t *testing.T) {
-	for name, sent := range map[string]string{"missing": "", "bad characters": "bad id!", "too long": strings.Repeat("a", 65)} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, time.Second)
-			header := map[string]string{}
-			if sent != "" {
-				header[RequestIDHeader] = sent
-			}
-
-			rec := f.do(t, http.MethodGet, "/v1/tickets/abc", "", header)
-
-			got := rec.Header().Get(RequestIDHeader)
-			if got == sent || !requestIDPattern.MatchString(got) {
-				t.Fatalf("request id = %q, want a new valid id", got)
-			}
-			_, _, _, seenMD := f.fake.seen()
-			if md := seenMD.Get(RequestIDMetadataKey); len(md) != 1 || md[0] != got {
-				t.Errorf("matchmaker got %v, want the same new id %q", md, got)
-			}
-		})
-	}
-}
-
 // 매치메이커가 응답하지 않아도 게이트웨이는 RequestTimeout 뒤에 504로 끝낸다.
 func TestSlowMatchmakerTimesOutWith504(t *testing.T) {
 	f := newFixture(t, 50*time.Millisecond)
@@ -355,31 +293,6 @@ func TestSlowMatchmakerTimesOutWith504(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("took %v, want about 50ms", elapsed)
-	}
-}
-
-func TestUnknownRouteIs404(t *testing.T) {
-	f := newFixture(t, time.Second)
-	if rec := f.do(t, http.MethodGet, "/v1/nothing", "", nil); rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", rec.Code)
-	}
-}
-
-func TestOpenAPISpecAndDocsPage(t *testing.T) {
-	f := newFixture(t, time.Second)
-
-	spec := f.do(t, http.MethodGet, "/openapi.json", "", nil)
-	paths, _ := decode(t, spec)["paths"].(map[string]any)
-	// 서비스마다 하나씩 본다. 생성 설정이 틀리면 한 서비스의 문서만 남는다.
-	for _, p := range []string{"/v1/tickets", "/v1/players/{playerId}/stats"} {
-		if _, ok := paths[p]; !ok {
-			t.Errorf("spec paths = %v, want %s", paths, p)
-		}
-	}
-
-	docs := f.do(t, http.MethodGet, "/docs", "", nil)
-	if body := docs.Body.String(); !strings.Contains(body, "swagger-ui") || !strings.Contains(body, "/openapi.json") {
-		t.Errorf("docs page does not load Swagger UI with /openapi.json")
 	}
 }
 

@@ -1,7 +1,12 @@
 //go:build integration
 
 // 실제 om-core 위에서 티켓 서비스(Service)와 매칭 루프(Engine)를 함께 돌려 보는 통합 테스트다.
-// 실행 방법은 queue_integration_test.go와 같다.
+// om-core가 떠 있어야 한다. 실행 방법은 서비스 README의 "Open Match 2(om-core) 통합 테스트" 절을 본다.
+//
+//	go test -tags integration ./services/matchmaker/internal/openmatch
+//
+// om-core 주소는 OM_CORE_ADDR(기본 127.0.0.1:50581)로 바꾼다. MMF는 이 테스트가 127.0.0.1의 빈 포트에 띄우고,
+// om-core가 http://127.0.0.1로 접속한다. om-core를 Docker 안에 띄웠다면 OM_MMF_HOST로 주소를 바꾼다.
 //
 // 서비스·엔진 단위 테스트는 FakeQueue를 쓴다. om-core의 실제 동작(매치에 넣은 티켓을 스스로 끈다,
 // 켜고 끄는 일이 몇 초 늦게 반영된다)과 엔진이 맞추는 일(틱 끝에서 다시 켜기, 상태 전이로 거르기)이
@@ -12,6 +17,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -19,12 +26,59 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/matchmaking"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/metrics"
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/routing"
 )
+
+// om-core의 활성화·비활성화·만료는 캐시에 반영되기까지 몇 초 걸린다.
+const waitTimeout = 15 * time.Second
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// newIntegrationQueue는 MMF를 띄우고 om-core에 연결한 Queue와 이번 실행 전용 게임 모드를 돌려준다.
+// memory 모드 om-core는 실행 사이에 티켓이 남으므로, 모드 이름을 실행마다 바꿔 이전 티켓과 섞이지 않게 한다.
+// 모드는 opts 하나뿐이고, 돌려주는 GameModes로 서비스와 엔진도 같은 모드를 쓸 수 있다.
+func newIntegrationQueue(t *testing.T, opts matchmaking.GameModeOptions) (*Queue, *matchmaking.GameMode, *matchmaking.GameModes) {
+	t.Helper()
+	name := fmt.Sprintf("it-%d", time.Now().UnixNano())
+	modes := matchmaking.NewGameModes(map[string]matchmaking.GameModeOptions{name: opts})
+	mode, _ := modes.Get(name)
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewMMFServer(NewMMF(modes, matchmaking.FIFOMatch, systemClock{}, metrics.New(prometheus.NewRegistry()), slog.Default()))
+	go srv.Serve(lis)
+	t.Cleanup(srv.Stop)
+
+	conn, err := grpc.NewClient(envOr("OM_CORE_ADDR", "127.0.0.1:50581"), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return NewQueue(conn, envOr("OM_MMF_HOST", "http://127.0.0.1"), lis.Addr().(*net.TCPAddr).Port), mode, modes
+}
+
+func ctxT(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	return ctx
+}
 
 // duoMode는 2명이 모이면 바로 매치되고, 1명으로는 매치되지 않는 모드다.
 var duoMode = matchmaking.GameModeOptions{MinPlayers: 2, MaxPlayers: 2, MaxWait: time.Minute}

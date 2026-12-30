@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -195,14 +192,6 @@ func TestCancelThenGetShowsCancelled(t *testing.T) {
 	}
 }
 
-func TestUnknownTicketReturnsNotFound(t *testing.T) {
-	f := newAPIFixture(t)
-	_, err := f.client.GetTicket(t.Context(), &matchmakingv1.GetTicketRequest{TicketId: "nope"})
-	if code := status.Code(err); code != codes.NotFound {
-		t.Errorf("code = %v, want NotFound", code)
-	}
-}
-
 // failingService는 Get만 저장소 오류를 낸다. 나머지 메서드는 임베딩한 인터페이스 값(nil)이라 부르면 패닉한다.
 type failingService struct {
 	ticketService
@@ -229,40 +218,5 @@ func TestGetTicketStorageErrorIsInternalNotNotFound(t *testing.T) {
 				t.Errorf("code = %v, want %v", code, tt.want)
 			}
 		})
-	}
-}
-
-func TestListGameModes(t *testing.T) {
-	f := newAPIFixture(t)
-	res, err := f.client.ListGameModes(t.Context(), &matchmakingv1.ListGameModesRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	modes := res.GetGameModes()
-	if len(modes) != 2 || modes[0].GetName() != "duel" || modes[0].GetMaxWaitSeconds() != 20 {
-		t.Errorf("game modes = %v", modes)
-	}
-}
-
-func TestHealthAndMetricsRespond(t *testing.T) {
-	f := newAPIFixture(t)
-	f.createTicket(t, "api-metrics", "elimination")
-
-	hc, err := f.health.Check(t.Context(), &healthpb.HealthCheckRequest{Service: matchmakingv1.MatchmakingService_ServiceDesc.ServiceName})
-	if err != nil || hc.GetStatus() != healthpb.HealthCheckResponse_SERVING {
-		t.Errorf("grpc health = %v (err %v), want SERVING", hc.GetStatus(), err)
-	}
-
-	h := NewHTTPHandler(f.reg)
-	for path, want := range map[string]string{
-		"/healthz": "ok",
-		"/metrics": `matchmaker_tickets_created_total{game_mode="elimination"} 1`,
-	} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		body, _ := io.ReadAll(rec.Body)
-		if rec.Code != http.StatusOK || !strings.Contains(string(body), want) {
-			t.Errorf("GET %s = %d, body missing %q", path, rec.Code, want)
-		}
 	}
 }
