@@ -33,7 +33,7 @@ M2에서 Go로 옮긴 뒤 저장소에서 지웠고, 코드는 `v0-csharp` 태�
 | 작업 | 완료 기준 |
 |---|---|
 | A. Windows 에디터 서버로 접속 ✅ | 클라이언트가 `open 127.0.0.1:7777`로 접속, 두 플러그인 로그 확인 |
-| B. 클라이언트 매칭 플러그인 ✅ | 메인 메뉴의 버튼(또는 콘솔 명령 `Matchmake elimination`)으로 티켓 생성, 폴링, 자동 접속, 취소. 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다 |
+| B. 클라이언트 매칭 플러그인 ✅ | 메인 메뉴에서 아이디를 넣고 버튼(또는 콘솔 명령 `Matchmake elimination <아이디>`)으로 티켓 생성, 폴링, 자동 접속, 취소. 규칙은 [클라이언트 연동 흐름](../services/matchmaker/README.md#클라이언트-연동-흐름)을 따른다 |
 | C-1. 데디서버의 Ready, Health ✅ | Agones 공식 UE 플러그인 사용. 로컬 SDK 서버로, 맵 로드가 끝난 뒤 Ready를 한 번 보내고 Health를 계속 보내는 것 확인 |
 | A-Linux. Linux 서버 패키징과 Docker 실행 ✅ | 컨테이너 서버에 Windows 클라이언트 접속, Ready·Health, `SIGTERM`에 정상 종료. 방법은 [이미지 문서](../docker/lyra-server/README.md) |
 | minikube에서 접속 ✅ | 클라이언트의 매칭 버튼 → 게이트웨이 → 매치메이커 → Agones가 할당한 Lyra 서버에 접속. 클라이언트 두 개가 같은 서버에 들어가는 것 확인. 방법은 [배포 문서](../deploy/README.md) |

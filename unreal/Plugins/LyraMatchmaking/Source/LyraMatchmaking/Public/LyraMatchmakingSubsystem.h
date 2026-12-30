@@ -26,8 +26,11 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
-	/** 대기열에 참가하고 결과가 나올 때까지 폴링한다. 매칭되면 그 서버로 접속한다. 콘솔 명령: Matchmake <gameMode> */
-	void StartMatchmaking(const FString& GameMode);
+	/**
+	 * 대기열에 참가하고 결과가 나올 때까지 폴링한다. 매칭되면 그 서버로 접속한다. 콘솔 명령: Matchmake <gameMode> <playerId>
+	 * 플레이어가 입력한 아이디가 그대로 플레이어 ID다. 같은 아이디면 어느 PC에서 켜도 전적이 이어진다. 비밀번호는 없다.
+	 */
+	void StartMatchmaking(const FString& GameMode, const FString& InPlayerId);
 
 	/** 대기를 취소한다. 이미 서버 할당이 시작됐으면 취소되지 않고 매칭 결과를 따른다. 콘솔 명령: CancelMatchmaking */
 	void CancelMatchmaking();
@@ -37,10 +40,13 @@ public:
 	/** 취소하려면 티켓 ID가 있어야 한다. 참가 요청의 응답을 받기 전에는 false다. */
 	bool CanCancel() const { return !TicketId.IsEmpty(); }
 
+	/** 마지막으로 매칭한 아이디. 게임을 하고 메뉴로 돌아왔을 때 입력칸을 다시 채운다. */
+	const FString& GetPlayerId() const { return PlayerId; }
+
 	/** 플레이어에게 보여 줄 안내 문구. */
 	const FText& GetStatusMessage() const { return StatusMessage; }
 
-	/** 위의 세 값이 바뀌면 알린다. */
+	/** 매칭 상태나 안내 문구가 바뀌면 알린다. */
 	FSimpleMulticastDelegate OnChanged;
 
 private:
@@ -64,6 +70,8 @@ private:
 
 	/** 참가 요청을 보낸 때부터 끝난 상태가 될 때까지 true. */
 	bool bMatchmaking = false;
+
+	FString PlayerId;
 
 	FString TicketId;
 

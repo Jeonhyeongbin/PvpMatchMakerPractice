@@ -6,11 +6,12 @@
 #include "LyraMatchmakingWidget.generated.h"
 
 class UButton;
+class UEditableTextBox;
 class ULyraMatchmakingSubsystem;
 class UTextBlock;
 
 /**
- * 메인 메뉴의 매칭 버튼. 모양은 위젯 블루프린트 W_Matchmaking이 정하고, 여기서는 버튼을 서브시스템에 연결한다.
+ * 메인 메뉴의 아이디 입력칸과 매칭 버튼. 모양은 위젯 블루프린트 W_Matchmaking이 정하고, 여기서는 서브시스템에 연결한다.
  */
 UCLASS(Abstract)
 class LYRAMATCHMAKING_API ULyraMatchmakingWidget : public UUserWidget
@@ -25,6 +26,9 @@ protected:
 	/** "매칭 시작"을 누르면 참가할 게임 모드. */
 	UPROPERTY(EditAnywhere, Category = "Matchmaking")
 	FString GameMode = TEXT("elimination");
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UEditableTextBox> PlayerIdInput;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> StartButton;

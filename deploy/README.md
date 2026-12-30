@@ -101,11 +101,11 @@ kubectl get gameservers
 kubectl port-forward svc/gateway 8080:8080
 ```
 
-Lyra 클라이언트 두 개에서 매칭 버튼을 누른다. 최대 20초(`maxWait`) 뒤 매칭되어 같은 서버로 접속한다.
+Lyra 클라이언트 두 개에서 메인 메뉴에 서로 다른 아이디를 넣고 매칭 시작을 누른다. 최대 20초(`maxWait`) 뒤 매칭되어 같은 서버로 접속한다.
 
 매치가 끝나거나 60초 동안 아무도 없으면 서버가 스스로 종료하고, Fleet이 새 서버로 채운다.
 
-매치가 끝나면 전적이 저장된다. 플레이어 ID를 모르면 DB에서 찾고, 게이트웨이로 조회한다.
+매치가 끝나면 전적이 저장된다. 플레이어 ID는 메인 메뉴에 입력한 아이디(소문자)다. DB에서 보거나 게이트웨이로 조회한다.
 
 ```powershell
 kubectl exec postgres-0 -- psql -h 127.0.0.1 -U postgres -c "select * from match_players"

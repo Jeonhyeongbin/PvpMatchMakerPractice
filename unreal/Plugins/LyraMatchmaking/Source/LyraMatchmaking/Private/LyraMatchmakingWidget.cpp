@@ -1,6 +1,7 @@
 #include "LyraMatchmakingWidget.h"
 
 #include "Components/Button.h"
+#include "Components/EditableTextBox.h"
 #include "Components/TextBlock.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -37,6 +38,7 @@ void ULyraMatchmakingWidget::NativeConstruct()
 		return;
 	}
 	Matchmaking->OnChanged.AddUObject(this, &ThisClass::Refresh);
+	PlayerIdInput->SetText(FText::FromString(Matchmaking->GetPlayerId()));
 	Refresh();
 	if (!Matchmaking->IsMatchmaking())
 	{
@@ -56,7 +58,7 @@ void ULyraMatchmakingWidget::NativeDestruct()
 
 void ULyraMatchmakingWidget::HandleStartClicked()
 {
-	GetMatchmaking()->StartMatchmaking(GameMode);
+	GetMatchmaking()->StartMatchmaking(GameMode, PlayerIdInput->GetText().ToString());
 }
 
 void ULyraMatchmakingWidget::HandleCancelClicked()
@@ -67,6 +69,7 @@ void ULyraMatchmakingWidget::HandleCancelClicked()
 void ULyraMatchmakingWidget::Refresh()
 {
 	const ULyraMatchmakingSubsystem* Matchmaking = GetMatchmaking();
+	PlayerIdInput->SetIsEnabled(!Matchmaking->IsMatchmaking());
 	StartButton->SetIsEnabled(!Matchmaking->IsMatchmaking());
 	CancelButton->SetIsEnabled(Matchmaking->CanCancel());
 	StatusText->SetText(Matchmaking->GetStatusMessage());

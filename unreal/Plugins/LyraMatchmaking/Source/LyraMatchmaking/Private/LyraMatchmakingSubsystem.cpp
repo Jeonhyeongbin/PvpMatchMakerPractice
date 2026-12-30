@@ -1,5 +1,6 @@
 #include "LyraMatchmakingSubsystem.h"
 
+#include "Algo/AllOf.h"
 #include "Dom/JsonObject.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -10,6 +11,7 @@
 #include "HttpModule.h"
 #include "Interfaces/IHttpResponse.h"
 #include "LyraMatchmakingLog.h"
+#include "Net/OnlineEngineInterface.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -25,6 +27,17 @@ namespace
 	constexpr float PollIntervalSeconds = 2.0f;
 
 	constexpr float RequestTimeoutSeconds = 10.0f;
+
+	constexpr int32 MaxPlayerIdLength = 20;
+
+	/** 아이디는 매치 명단(쉼표로 이은 문자열)과 전적 조회 주소에 그대로 들어간다. 그래서 영문 소문자와 숫자만 받는다. */
+	bool IsValidPlayerId(const FString& Id)
+	{
+		return !Id.IsEmpty() && Id.Len() <= MaxPlayerIdLength && Algo::AllOf(Id, [](TCHAR C)
+		{
+			return (C >= TEXT('a') && C <= TEXT('z')) || (C >= TEXT('0') && C <= TEXT('9'));
+		});
+	}
 
 	/** 응답 본문을 JSON으로 읽는다. JSON이 아니면 빈 객체를 돌려주므로 호출하는 쪽은 null을 검사하지 않아도 된다. */
 	TSharedRef<FJsonObject> ParseBody(const FHttpResponsePtr& Response)
@@ -63,16 +76,16 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs MatchmakeCommand(
 		TEXT("Matchmake"),
-		TEXT("Joins the matchmaking queue. Usage: Matchmake <gameMode>"),
+		TEXT("Joins the matchmaking queue. Usage: Matchmake <gameMode> <playerId>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ULyraMatchmakingSubsystem* Subsystem = FindSubsystem(World);
-			if (!Subsystem || Args.Num() != 1)
+			if (!Subsystem || Args.Num() != 2)
 			{
-				UE_LOG(LogLyraMatchmaking, Warning, TEXT("Usage: Matchmake <gameMode> (game client only)"));
+				UE_LOG(LogLyraMatchmaking, Warning, TEXT("Usage: Matchmake <gameMode> <playerId> (game client only)"));
 				return;
 			}
-			Subsystem->StartMatchmaking(Args[0]);
+			Subsystem->StartMatchmaking(Args[0], Args[1]);
 		}));
 
 	FAutoConsoleCommandWithWorld CancelMatchmakingCommand(
@@ -106,7 +119,7 @@ void ULyraMatchmakingSubsystem::Deinitialize()
 	Super::Deinitialize();
 }
 
-void ULyraMatchmakingSubsystem::StartMatchmaking(const FString& GameMode)
+void ULyraMatchmakingSubsystem::StartMatchmaking(const FString& GameMode, const FString& InPlayerId)
 {
 	if (bMatchmaking)
 	{
@@ -114,26 +127,39 @@ void ULyraMatchmakingSubsystem::StartMatchmaking(const FString& GameMode)
 		return;
 	}
 
-	// 게임 서버는 매치 명단에 있는 플레이어만 받는다. 그래서 접속할 때 엔진이 서버에 보내는 ID와 같은 값으로 매칭한다.
-	const ULocalPlayer* LocalPlayer = GetGameInstance()->GetFirstGamePlayer();
-	const FUniqueNetIdRepl PlayerId = LocalPlayer ? LocalPlayer->GetPreferredUniqueNetId() : FUniqueNetIdRepl();
-	if (!PlayerId.IsValid())
+	// 대소문자만 다른 아이디가 다른 플레이어가 되지 않게 소문자로 맞춘다.
+	const FString NewPlayerId = InPlayerId.TrimStartAndEnd().ToLower();
+	if (!IsValidPlayerId(NewPlayerId))
 	{
-		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Cannot join the queue before the player has logged in"));
-		SetStatusMessage(LOCTEXT("NotLoggedIn", "로그인이 끝난 뒤 다시 시도하세요"));
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Invalid player ID '%s'"), *InPlayerId);
+		SetStatusMessage(FText::Format(LOCTEXT("InvalidPlayerId", "아이디를 영문과 숫자로 {0}자까지 입력하세요"), MaxPlayerIdLength));
 		return;
 	}
+
+	ULocalPlayer* LocalPlayer = GetGameInstance()->GetFirstGamePlayer();
+	const FUniqueNetIdRepl EngineId = LocalPlayer ? LocalPlayer->GetPreferredUniqueNetId() : FUniqueNetIdRepl();
+	if (!EngineId.IsValid())
+	{
+		UE_LOG(LogLyraMatchmaking, Warning, TEXT("Cannot join the queue before Lyra has initialized the player"));
+		SetStatusMessage(LOCTEXT("NotReady", "아직 준비 중입니다. 잠시 뒤 다시 시도하세요"));
+		return;
+	}
+
+	// 접속할 때 엔진이 서버에 보내는 ID를 입력한 아이디로 바꾼다. 게임 서버는 이 값이 매치 명단에 있는 플레이어만 받는다.
+	// Lyra가 메뉴에서 PC 단위로 만든 ID를 다시 넣으므로, 매칭할 때마다 바꾼다.
+	PlayerId = NewPlayerId;
+	LocalPlayer->SetCachedUniqueNetId(UOnlineEngineInterface::Get()->CreateUniquePlayerIdWrapper(PlayerId, EngineId.GetType()));
 
 	bMatchmaking = true;
 	SetStatusMessage(LOCTEXT("Joining", "매칭 요청 중..."));
 
 	const TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
-	Body->SetStringField(TEXT("playerId"), PlayerId.ToString());
+	Body->SetStringField(TEXT("playerId"), PlayerId);
 	Body->SetStringField(TEXT("gameMode"), GameMode);
 	FString Content;
 	FJsonSerializer::Serialize(Body, TJsonWriterFactory<>::Create(&Content));
 
-	UE_LOG(LogLyraMatchmaking, Log, TEXT("Joining queue: %s (player %s)"), *GameMode, *PlayerId.ToString());
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("Joining queue: %s (player %s)"), *GameMode, *PlayerId);
 	const TSharedRef<IHttpRequest> Request = MakeRequest(TEXT("POST"), TEXT("/v1/tickets"));
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	Request->SetContentAsString(Content);
