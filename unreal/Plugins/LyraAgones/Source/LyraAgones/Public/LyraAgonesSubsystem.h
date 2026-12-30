@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Interfaces/IHttpRequest.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 
 #include "LyraAgonesSubsystem.generated.h"
@@ -18,6 +19,7 @@ struct FUniqueNetIdRepl;
  *  - Ready: 첫 맵의 Experience 로드가 끝나면 한 번 보낸다.
  *  - 할당 감지: GameServer가 Allocated로 바뀌면 매치메이커가 붙인 플레이어 명단을 읽어 보관한다.
  *  - 플레이어 확인: 명단에 없는 플레이어의 접속을 거부한다. 할당되기 전에는 명단이 비어 있어 모두 거부한다.
+ *  - 매치 결과: 매치가 끝나면 플레이어별 처치, 죽음, 승패를 전적 서비스로 보낸다.
  *  - Shutdown: 매치가 끝나거나, 할당된 서버에 한동안 아무도 없으면 보낸다. Agones가 이 서버를 지우고 새 서버를 띄운다.
  */
 UCLASS()
@@ -44,6 +46,12 @@ private:
 	/** 접속을 받아들이기 직전에 불린다. ErrorMessage를 채우면 엔진이 접속을 거부한다. */
 	void HandlePreLogin(AGameModeBase* GameMode, const FUniqueNetIdRepl& NewPlayer, FString& ErrorMessage);
 
+	/** 맵을 옮기기 직전에 불린다. 플레이어와 팀의 점수가 남아 있는 마지막 시점이다. */
+	void HandleTravelStart(UWorld* World, const FString& LevelName);
+
+	void SendMatchResult(const UWorld& World);
+	void HandleResultResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected);
+
 	/** 맵을 다 열었을 때 불린다. Lyra는 매치가 끝나면 맵을 다시 여므로, 할당된 뒤에 불리면 매치가 끝난 것이다. */
 	void HandleMapLoaded(UWorld* World);
 
@@ -56,6 +64,15 @@ private:
 	bool bReadyRequested = false;
 
 	bool bAllocated = false;
+
+	/** 매치가 끝나고 맵까지 다시 열었다. 결과 전송이 끝나는 대로 종료한다. */
+	bool bMatchEnded = false;
+
+	/** 매치 결과를 보내고 응답을 기다리는 중이다. */
+	bool bSendingResult = false;
+
+	FString MatchId;
+	FString MatchGameMode;
 
 	/** 이 매치에 들어올 플레이어의 ID. 할당되기 전에는 비어 있다. */
 	TArray<FString> AllowedPlayers;

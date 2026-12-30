@@ -35,7 +35,7 @@ go.mod                         Go 모듈 하나 (서비스와 게이트웨이 �
 proto/matchmaking/v1/, record/v1/  gRPC 계약. buf로 lint·생성
 gen/                           생성 코드와 OpenAPI 문서 (직접 고치지 않음, buf generate로 다시 만듦)
                                예외: gen/openapi/embed.go만 손으로 쓴 파일 (문서를 바이너리에 넣는 go:embed)
-gateway/                       API 게이트웨이: HTTP/JSON → 매치메이커, 전적 서비스 gRPC
+gateway/                       API 게이트웨이: 클라이언트의 HTTP/JSON → 매치메이커, 전적 서비스 gRPC
   cmd/gateway/                 진입점: 플래그, gRPC 연결, HTTP 서버, 정상 종료
   internal/gateway/            생성된 라우트 연결, 요청 ID·접근 로그·시간 제한, /docs, /readyz
 services/matchmaker/           Go 매치메이커
@@ -48,8 +48,8 @@ services/matchmaker/           Go 매치메이커
   internal/openmatch/          om-core 대기열(Queue)과 MMF 서버
   internal/config/, metrics/   YAML 설정, Prometheus 지표
 services/record/               전적 서비스(만드는 중)
-  cmd/record/                  진입점: DB 연결, gRPC 서버(9091), 정상 종료
-  internal/record/             gRPC 핸들러(Server)와 저장·조회(Store, PostgreSQL). schema.sql을 시작할 때 실행한다
+  cmd/record/                  진입점: DB 연결, gRPC 서버(9091), 매치 결과를 받는 HTTP 서버(8082), 정상 종료
+  internal/record/             gRPC·HTTP 핸들러(Server)와 저장·조회(Store, PostgreSQL). schema.sql을 시작할 때 실행한다
 docker/lyra-server/            Lyra 데디서버 이미지: 패키징 결과를 복사만 한다. 패키징·빌드·확인 방법은 그 폴더의 README
 unreal/Plugins/                LyraAgones(데디서버), LyraMatchmaking(클라이언트), ThirdParty/Agones(공식 UE 플러그인)
 deploy/                        배포
@@ -123,5 +123,5 @@ buf lint && buf generate
 - M5 완료: FleetAutoscaler(Buffer 정책) 완료. `deploy/chart/templates/lyra-fleetautoscaler.yaml`이 빈 서버 2대를 남기고 전체 5대까지 조절한다(Agones가 30초마다 확인). Go 코드 변경은 없다. minikube에서 24명이 세 매치를 요청해 서버가 5대까지 늘고, 할당된 서버들이 종료하면(접속한 플레이어가 없어서) 2대로 돌아오는 것을 확인했다.
 - 웹훅 오토스케일러는 만들지 않기로 했다. Buffer 정책만으로 충분하다(이유는 로드맵의 M5).
 - Helm 차트(`deploy/chart`)로 `helm install lyra deploy/chart` 한 번에 설치한다. Fleet에는 `replicas`를 적지 않는다(FleetAutoscaler가 채우는 값이라, 적으면 서버 수가 바뀐 뒤 `helm upgrade`가 충돌 오류로 실패한다. 직접 확인했다).
-- M4 진행 중(세션 서비스를 전적 서비스로 줄였다. 이유는 로드맵의 M4). 1단계 완료: `services/record`의 `Store`가 매치 결과를 PostgreSQL에 저장하고 전적을 조회한다. 같은 매치는 `match_id` 기본 키로 한 번만 저장한다. 하는 일이 거의 SQL이라 실제 PostgreSQL이 필요한 통합 테스트만 있고(`integration` 태그, 방법은 테스트 파일 머리말), CI에서도 돈다. 마이그레이션 도구는 쓰지 않는다. 2단계 완료: `record.v1` 계약(`SaveMatch`, `GetPlayerStats`)과 실행되는 서비스(`cmd/record`)를 만들고 게이트웨이에 연결했다(`POST /v1/matches`, `GET /v1/players/{playerId}/stats`). 전적 서비스가 없어도 매칭은 되어야 하므로 게이트웨이의 `/readyz`는 매치메이커만 본다. OpenAPI 문서는 `buf.gen.yaml`의 `strategy: all`로 두 서비스를 하나로 합친다(빼면 한 서비스의 문서만 남는다). 차트에는 아직 없다.
-- 다음: M4 3단계(데디서버의 결과 보고). 그 뒤 4단계 배포와 전체 확인. 개발용 인증은 실제 가입·로그인과 함께 하기로 미뤘다.
+- M4 진행 중(세션 서비스를 전적 서비스로 줄였다. 이유는 로드맵의 M4). 1단계 완료: `services/record`의 `Store`가 매치 결과를 PostgreSQL에 저장하고 전적을 조회한다. 같은 매치는 `match_id` 기본 키로 한 번만 저장한다. 하는 일이 거의 SQL이라 실제 PostgreSQL이 필요한 통합 테스트만 있고(`integration` 태그, 방법은 테스트 파일 머리말), CI에서도 돈다. 마이그레이션 도구는 쓰지 않는다. 2단계 완료: `record.v1` 계약(`SaveMatch`, `GetPlayerStats`)과 실행되는 서비스(`cmd/record`)를 만들고 게이트웨이에 연결했다(`GET /v1/players/{playerId}/stats`). 전적 서비스가 없어도 매칭은 되어야 하므로 게이트웨이의 `/readyz`는 매치메이커만 본다. OpenAPI 문서는 `buf.gen.yaml`의 `strategy: all`로 두 서비스를 하나로 합친다(빼면 한 서비스의 문서만 남는다). 3단계 완료: `ULyraAgonesSubsystem`이 맵을 옮기기 직전(`FWorldDelegates::OnSeamlessTravelStart`, 점수가 남아 있는 마지막 시점)에 플레이어별 처치·죽음·승패를 모아 `RECORD_URL`의 `/v1/matches`로 보내고, 응답을 받거나 5초가 지나면 종료를 요청한다(맵이 다 열린 뒤라는 조건은 그대로). 승패는 팀 점수가 가장 높은 팀(동점이면 없음). 다시 보내지는 않는다. 데디서버는 게이트웨이를 거치지 않고 전적 서비스의 HTTP(8082)로 바로 보낸다. 게이트웨이는 클라이언트가 쓰는 곳이라 저장 주소를 두면 클라이언트가 결과를 지어낼 수 있어서, `SaveMatch`에는 `option (google.api.http)`를 붙이지 않는다. Windows에서 로컬 SDK 서버의 `/allocate`로 할당 상태를 만들어 확인했다. 차트에는 아직 없다(전적 서비스, PostgreSQL, Fleet의 `RECORD_URL`, 게이트웨이의 `RECORD_ADDR`).
+- 다음: M4 4단계 배포와 전체 확인. 개발용 인증은 실제 가입·로그인과 함께 하기로 미뤘다.

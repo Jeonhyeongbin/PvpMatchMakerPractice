@@ -5,7 +5,10 @@ package record
 
 import (
 	"crypto/rand"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -16,15 +19,20 @@ import (
 	recordv1 "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/record/v1"
 )
 
+// post는 게임 서버처럼 HTTP/JSON으로 결과를 보내고 상태 코드를 돌려준다.
+func post(s *Server, matchID, player string) int {
+	body := fmt.Sprintf(`{"matchId":%q,"gameMode":"elimination","players":[{"playerId":%q,"won":true,"eliminations":5,"deaths":3}]}`, matchID, player)
+	rec := httptest.NewRecorder()
+	s.HTTPHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/matches", strings.NewReader(body)))
+	return rec.Code
+}
+
 func TestSavedMatchShowsUpInPlayerStats(t *testing.T) {
 	s := NewServer(newTestStore(t), slog.New(slog.DiscardHandler))
 	player := "a-" + rand.Text()
 
-	if _, err := s.SaveMatch(t.Context(), &recordv1.SaveMatchRequest{
-		MatchId: rand.Text(), GameMode: "elimination",
-		Players: []*recordv1.PlayerResult{{PlayerId: player, Won: true, Eliminations: 5, Deaths: 3}},
-	}); err != nil {
-		t.Fatal(err)
+	if code := post(s, rand.Text(), player); code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
 	}
 
 	got, err := s.GetPlayerStats(t.Context(), &recordv1.GetPlayerStatsRequest{PlayerId: player})
@@ -43,8 +51,11 @@ func TestStoreErrorsAreHiddenFromCallers(t *testing.T) {
 	store := newTestStore(t)
 	store.db.Close()
 
-	_, err := NewServer(store, slog.New(slog.NewTextHandler(&logs, nil))).
-		GetPlayerStats(t.Context(), &recordv1.GetPlayerStatsRequest{PlayerId: "a"})
+	s := NewServer(store, slog.New(slog.NewTextHandler(&logs, nil)))
+	if code := post(s, "m", "a"); code != http.StatusInternalServerError {
+		t.Errorf("save status = %d, want 500", code)
+	}
+	_, err := s.GetPlayerStats(t.Context(), &recordv1.GetPlayerStatsRequest{PlayerId: "a"})
 	if status.Code(err) != codes.Internal || status.Convert(err).Message() != "internal error" {
 		t.Errorf("err = %v, want Internal: internal error", err)
 	}

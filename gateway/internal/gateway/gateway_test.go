@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/protoadapt"
 
 	matchmakingv1 "github.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/matchmaking/v1"
@@ -110,18 +109,12 @@ func (f *fakeMatchmaker) CancelTicket(ctx context.Context, req *matchmakingv1.Ca
 	return &matchmakingv1.CancelTicketResponse{}, nil
 }
 
-// fakeRecord는 전적 서비스 흉내다. 저장 요청을 기록하고, 전적은 정해 둔 값을 돌려준다.
+// fakeRecord는 전적 서비스 흉내다. 정해 둔 전적을 돌려준다.
 type fakeRecord struct {
 	recordv1.UnimplementedRecordServiceServer
-	saved chan *recordv1.SaveMatchRequest
 }
 
-func (f *fakeRecord) SaveMatch(_ context.Context, req *recordv1.SaveMatchRequest) (*recordv1.SaveMatchResponse, error) {
-	f.saved <- req
-	return &recordv1.SaveMatchResponse{}, nil
-}
-
-func (f *fakeRecord) GetPlayerStats(_ context.Context, req *recordv1.GetPlayerStatsRequest) (*recordv1.GetPlayerStatsResponse, error) {
+func (fakeRecord) GetPlayerStats(_ context.Context, req *recordv1.GetPlayerStatsRequest) (*recordv1.GetPlayerStatsResponse, error) {
 	if req.GetPlayerId() != "p1" {
 		return &recordv1.GetPlayerStatsResponse{}, nil
 	}
@@ -131,7 +124,6 @@ func (f *fakeRecord) GetPlayerStats(_ context.Context, req *recordv1.GetPlayerSt
 type fixture struct {
 	handler http.Handler
 	fake    *fakeMatchmaker
-	record  *fakeRecord
 	health  *health.Server
 }
 
@@ -164,14 +156,13 @@ func newFixture(t *testing.T, timeout time.Duration) *fixture {
 		matchmakingv1.RegisterMatchmakingServiceServer(s, fake)
 		healthpb.RegisterHealthServer(s, hs)
 	})
-	rec := &fakeRecord{saved: make(chan *recordv1.SaveMatchRequest, 1)}
-	record := serve(t, func(s *grpc.Server) { recordv1.RegisterRecordServiceServer(s, rec) })
+	record := serve(t, func(s *grpc.Server) { recordv1.RegisterRecordServiceServer(s, fakeRecord{}) })
 
 	h, err := New(t.Context(), matchmaker, record, Options{RequestTimeout: timeout})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{handler: h, fake: fake, record: rec, health: hs}
+	return &fixture{handler: h, fake: fake, health: hs}
 }
 
 func (f *fixture) do(t *testing.T, method, path, body string, header map[string]string) *httptest.ResponseRecorder {
@@ -241,19 +232,14 @@ func TestCancelTicketUsesDelete(t *testing.T) {
 	}
 }
 
-func TestSaveMatchReachesRecordService(t *testing.T) {
+// 게이트웨이는 클라이언트가 쓰는 곳이라 매치 결과를 저장하는 주소가 없어야 한다. 있으면 클라이언트가 결과를 지어낼 수 있다.
+func TestClientsCannotSaveMatches(t *testing.T) {
 	f := newFixture(t, time.Second)
-
-	rec := f.do(t, http.MethodPost, "/v1/matches",
-		`{"matchId":"m1","gameMode":"duel","players":[{"playerId":"p1","won":true,"eliminations":5,"deaths":3}]}`, nil)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	want := &recordv1.SaveMatchRequest{MatchId: "m1", GameMode: "duel",
-		Players: []*recordv1.PlayerResult{{PlayerId: "p1", Won: true, Eliminations: 5, Deaths: 3}}}
-	if got := <-f.record.saved; !proto.Equal(got, want) {
-		t.Errorf("record service received %v, want %v", got, want)
+	for _, path := range []string{"/v1/matches", "/record.v1.RecordService/SaveMatch"} {
+		rec := f.do(t, http.MethodPost, path, `{"matchId":"m1","gameMode":"duel","players":[{"playerId":"p1"}]}`, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("POST %s = %d, want 404", path, rec.Code)
+		}
 	}
 }
 
@@ -385,7 +371,7 @@ func TestOpenAPISpecAndDocsPage(t *testing.T) {
 	spec := f.do(t, http.MethodGet, "/openapi.json", "", nil)
 	paths, _ := decode(t, spec)["paths"].(map[string]any)
 	// 서비스마다 하나씩 본다. 생성 설정이 틀리면 한 서비스의 문서만 남는다.
-	for _, p := range []string{"/v1/tickets", "/v1/matches"} {
+	for _, p := range []string{"/v1/tickets", "/v1/players/{playerId}/stats"} {
 		if _, ok := paths[p]; !ok {
 			t.Errorf("spec paths = %v, want %s", paths, p)
 		}

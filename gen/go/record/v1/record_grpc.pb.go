@@ -29,12 +29,15 @@ const (
 //
 // 끝난 매치의 결과를 저장하고 플레이어의 전적을 조회하는 서비스.
 //
-// 오류 규칙 (gRPC 상태 → 게이트웨이 HTTP 상태):
+// 오류 규칙 (gRPC 상태 → HTTP 상태):
 // - INVALID_ARGUMENT (400): 필요한 값이 없거나 잘못됨.
 // - INTERNAL (500): 저장소 오류. 결과를 다시 보내도 된다.
 type RecordServiceClient interface {
 	// 매치 결과를 저장한다. 게임 서버가 매치가 끝날 때 한 번 부른다.
 	// 멱등하다: 같은 match_id를 다시 보내면 처음 저장한 결과를 그대로 두고 성공한다.
+	//
+	// option (google.api.http)를 일부러 붙이지 않았다. 붙이면 게이트웨이에 저장 주소가 생겨
+	// 클라이언트가 가짜 결과를 보낼 수 있다. 게임 서버는 전적 서비스의 POST /v1/matches로 바로 보낸다.
 	SaveMatch(ctx context.Context, in *SaveMatchRequest, opts ...grpc.CallOption) (*SaveMatchResponse, error)
 	// 플레이어의 모든 매치를 더한 전적. 기록이 없는 플레이어는 모두 0이다.
 	GetPlayerStats(ctx context.Context, in *GetPlayerStatsRequest, opts ...grpc.CallOption) (*GetPlayerStatsResponse, error)
@@ -74,12 +77,15 @@ func (c *recordServiceClient) GetPlayerStats(ctx context.Context, in *GetPlayerS
 //
 // 끝난 매치의 결과를 저장하고 플레이어의 전적을 조회하는 서비스.
 //
-// 오류 규칙 (gRPC 상태 → 게이트웨이 HTTP 상태):
+// 오류 규칙 (gRPC 상태 → HTTP 상태):
 // - INVALID_ARGUMENT (400): 필요한 값이 없거나 잘못됨.
 // - INTERNAL (500): 저장소 오류. 결과를 다시 보내도 된다.
 type RecordServiceServer interface {
 	// 매치 결과를 저장한다. 게임 서버가 매치가 끝날 때 한 번 부른다.
 	// 멱등하다: 같은 match_id를 다시 보내면 처음 저장한 결과를 그대로 두고 성공한다.
+	//
+	// option (google.api.http)를 일부러 붙이지 않았다. 붙이면 게이트웨이에 저장 주소가 생겨
+	// 클라이언트가 가짜 결과를 보낼 수 있다. 게임 서버는 전적 서비스의 POST /v1/matches로 바로 보낸다.
 	SaveMatch(context.Context, *SaveMatchRequest) (*SaveMatchResponse, error)
 	// 플레이어의 모든 매치를 더한 전적. 기록이 없는 플레이어는 모두 0이다.
 	GetPlayerStats(context.Context, *GetPlayerStatsRequest) (*GetPlayerStatsResponse, error)

@@ -1,4 +1,4 @@
-// Package gateway는 클라이언트와 게임 서버(UE)의 HTTP/JSON 요청을 매치메이커와 전적 서비스의 gRPC 호출로 바꾼다.
+// Package gateway는 클라이언트(UE)의 HTTP/JSON 요청을 매치메이커와 전적 서비스의 gRPC 호출로 바꾼다.
 //
 // 라우트(POST /v1/tickets 등)는 직접 짜지 않는다. proto의 google.api.http 주석으로 생성된
 // *.pb.gw.go가 만들고, 이 패키지는 그 앞뒤에 요청 ID, 접근 로그, 시간 제한,

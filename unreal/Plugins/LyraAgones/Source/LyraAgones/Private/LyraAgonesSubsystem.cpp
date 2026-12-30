@@ -7,7 +7,14 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "GameModes/LyraExperienceManagerComponent.h"
+#include "GameplayTagContainer.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpResponse.h"
 #include "LyraAgonesLog.h"
+#include "Player/LyraPlayerState.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
+#include "Serialization/JsonWriter.h"
+#include "Teams/LyraTeamSubsystem.h"
 #include "TimerManager.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -19,6 +26,31 @@ namespace
 
 	/** 할당된 서버에 이 시간 동안 아무도 없으면 종료한다. 맵을 읽고 접속하는 시간과, 끊겼다가 다시 접속하는 시간을 준다. */
 	constexpr float EmptyTimeoutSeconds = 60.0f;
+
+	/** 전적 서비스의 응답을 기다리는 시간. 이 시간이 지나면 결과를 포기하고 종료한다. */
+	constexpr float ResultTimeoutSeconds = 5.0f;
+
+	/** 점수가 가장 높은 팀. 동점이면 INDEX_NONE. */
+	int32 FindWinningTeam(const UWorld& World, const FGameplayTag& ScoreTag)
+	{
+		const ULyraTeamSubsystem* Teams = World.GetSubsystem<ULyraTeamSubsystem>();
+		int32 WinningTeam = INDEX_NONE;
+		int32 BestScore = -1;
+		for (const int32 TeamId : Teams->GetTeamIDs())
+		{
+			const int32 Score = Teams->GetTeamTagStackCount(TeamId, ScoreTag);
+			if (Score > BestScore)
+			{
+				WinningTeam = TeamId;
+				BestScore = Score;
+			}
+			else if (Score == BestScore)
+			{
+				WinningTeam = INDEX_NONE;
+			}
+		}
+		return WinningTeam;
+	}
 }
 
 bool ULyraAgonesSubsystem::ShouldCreateSubsystem(UObject* Outer) const
@@ -36,6 +68,7 @@ void ULyraAgonesSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	// 이 시점에는 맵이 없다. 맵이 열려 GameState가 생기면 Experience 로드 완료를 기다린다.
 	FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &ThisClass::HandleWorldInitializedActors);
+	FWorldDelegates::OnSeamlessTravelStart.AddUObject(this, &ThisClass::HandleTravelStart);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandleMapLoaded);
 }
 
@@ -43,6 +76,7 @@ void ULyraAgonesSubsystem::Deinitialize()
 {
 	FGameModeEvents::OnGameModePreLoginEvent().RemoveAll(this);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.RemoveAll(this);
+	FWorldDelegates::OnSeamlessTravelStart.RemoveAll(this);
 	FWorldDelegates::OnWorldInitializedActors.RemoveAll(this);
 
 	Super::Deinitialize();
@@ -101,9 +135,11 @@ void ULyraAgonesSubsystem::HandleGameServerChanged(const FGameServerResponse& Ga
 	const TMap<FString, FString>& Annotations = GameServer.ObjectMeta.Annotations;
 	const FString Players = Annotations.FindRef(TEXT("matchmaker/players"));
 	Players.ParseIntoArray(AllowedPlayers, TEXT(","));
+	MatchId = Annotations.FindRef(TEXT("matchmaker/match-id"));
+	MatchGameMode = GameServer.ObjectMeta.Labels.FindRef(TEXT("matchmaker/game-mode"));
 
 	UE_LOG(LogLyraAgones, Log, TEXT("Allocated for match %s, %d players: %s"),
-		*Annotations.FindRef(TEXT("matchmaker/match-id")), AllowedPlayers.Num(), *Players);
+		*MatchId, AllowedPlayers.Num(), *Players);
 
 	GetGameInstance()->GetTimerManager().SetTimer(EmptyCheckTimer, this, &ThisClass::CheckEmpty, EmptyCheckIntervalSeconds, true);
 }
@@ -119,10 +155,97 @@ void ULyraAgonesSubsystem::HandlePreLogin(AGameModeBase* GameMode, const FUnique
 	}
 }
 
+void ULyraAgonesSubsystem::HandleTravelStart(UWorld* World, const FString& LevelName)
+{
+	if (bAllocated && World == GetWorld())
+	{
+		SendMatchResult(*World);
+	}
+}
+
+void ULyraAgonesSubsystem::SendMatchResult(const UWorld& World)
+{
+	const FString RecordUrl = FPlatformMisc::GetEnvironmentVariable(TEXT("RECORD_URL"));
+	if (RecordUrl.IsEmpty())
+	{
+		UE_LOG(LogLyraAgones, Warning, TEXT("RECORD_URL is not set, the match result is not saved"));
+		return;
+	}
+
+	// ShooterCore의 팀 데스매치가 플레이어와 팀에 함께 쌓는 점수다. 매치도 이 팀 점수로 끝난다.
+	const FGameplayTag Eliminations = FGameplayTag::RequestGameplayTag(TEXT("ShooterGame.Score.Eliminations"));
+	const FGameplayTag Deaths = FGameplayTag::RequestGameplayTag(TEXT("ShooterGame.Score.Deaths"));
+	const int32 WinningTeam = FindWinningTeam(World, Eliminations);
+
+	// 필드 이름은 proto/record/v1/record.proto의 SaveMatchRequest를 따른다.
+	FString Body;
+	const auto Json = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	Json->WriteObjectStart();
+	Json->WriteValue(TEXT("matchId"), MatchId);
+	Json->WriteValue(TEXT("gameMode"), MatchGameMode);
+	Json->WriteArrayStart(TEXT("players"));
+	for (const APlayerState* PlayerState : World.GetGameState()->PlayerArray)
+	{
+		const ALyraPlayerState* Player = Cast<ALyraPlayerState>(PlayerState);
+		const FString PlayerId = PlayerState->GetUniqueId().ToString();
+		if (!Player || !AllowedPlayers.Contains(PlayerId)) // 명단에 없으면 봇이다
+		{
+			continue;
+		}
+		Json->WriteObjectStart();
+		Json->WriteValue(TEXT("playerId"), PlayerId);
+		Json->WriteValue(TEXT("won"), WinningTeam != INDEX_NONE && Player->GetTeamId() == WinningTeam);
+		Json->WriteValue(TEXT("eliminations"), Player->GetStatTagStackCount(Eliminations));
+		Json->WriteValue(TEXT("deaths"), Player->GetStatTagStackCount(Deaths));
+		Json->WriteObjectEnd();
+	}
+	Json->WriteArrayEnd();
+	Json->WriteObjectEnd();
+	Json->Close();
+
+	// 저장하지 못해도 로그에는 결과가 남는다.
+	UE_LOG(LogLyraAgones, Log, TEXT("Sending match result: %s"), *Body);
+	bSendingResult = true;
+
+	const TSharedRef<IHttpRequest> Request = FHttpModule::Get().CreateRequest();
+	Request->SetVerb(TEXT("POST"));
+	Request->SetURL(RecordUrl + TEXT("/v1/matches"));
+	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
+	Request->SetContentAsString(Body);
+	Request->SetTimeout(ResultTimeoutSeconds);
+	Request->OnProcessRequestComplete().BindUObject(this, &ThisClass::HandleResultResponse);
+	Request->ProcessRequest();
+}
+
+void ULyraAgonesSubsystem::HandleResultResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected)
+{
+	if (bConnected && Response.IsValid() && Response->GetResponseCode() == EHttpResponseCodes::Ok)
+	{
+		UE_LOG(LogLyraAgones, Log, TEXT("Match result saved"));
+	}
+	else
+	{
+		UE_LOG(LogLyraAgones, Error, TEXT("Could not save the match result: %s"),
+			Response.IsValid() ? *FString::Printf(TEXT("%d %s"), Response->GetResponseCode(), *Response->GetContentAsString()) : TEXT("no response"));
+	}
+
+	bSendingResult = false;
+	if (bMatchEnded)
+	{
+		RequestShutdown(TEXT("match ended"));
+	}
+}
+
 void ULyraAgonesSubsystem::HandleMapLoaded(UWorld* World)
 {
+	if (!bAllocated)
+	{
+		return;
+	}
+
 	// 맵을 옮기기 시작할 때 요청하면, 옮기는 도중에 SIGTERM을 받아 Lyra 코드에서 Signal 11로 죽는다.
-	if (bAllocated)
+	bMatchEnded = true;
+	if (!bSendingResult)
 	{
 		RequestShutdown(TEXT("match ended"));
 	}

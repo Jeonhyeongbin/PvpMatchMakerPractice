@@ -42,6 +42,7 @@ func (s *Server) SaveMatch(ctx context.Context, req *recordv1.SaveMatchRequest) 
 	if err := s.store.Save(ctx, m); err != nil {
 		return nil, s.internal(ctx, err)
 	}
+	s.log.Info("match saved", "match_id", m.ID, "players", len(m.Players))
 	return &recordv1.SaveMatchResponse{}, nil
 }
 

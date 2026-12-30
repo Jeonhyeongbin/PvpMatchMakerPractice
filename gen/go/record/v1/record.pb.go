@@ -322,9 +322,9 @@ const file_record_v1_record_proto_rawDesc = "" +
 	"\amatches\x18\x01 \x01(\x05R\amatches\x12\x12\n" +
 	"\x04wins\x18\x02 \x01(\x05R\x04wins\x12\"\n" +
 	"\feliminations\x18\x03 \x01(\x05R\feliminations\x12\x16\n" +
-	"\x06deaths\x18\x04 \x01(\x05R\x06deaths2\xed\x01\n" +
-	"\rRecordService\x12^\n" +
-	"\tSaveMatch\x12\x1b.record.v1.SaveMatchRequest\x1a\x1c.record.v1.SaveMatchResponse\"\x16\x82\xd3\xe4\x93\x02\x10:\x01*\"\v/v1/matches\x12|\n" +
+	"\x06deaths\x18\x04 \x01(\x05R\x06deaths2\xd5\x01\n" +
+	"\rRecordService\x12F\n" +
+	"\tSaveMatch\x12\x1b.record.v1.SaveMatchRequest\x1a\x1c.record.v1.SaveMatchResponse\x12|\n" +
 	"\x0eGetPlayerStats\x12 .record.v1.GetPlayerStatsRequest\x1a!.record.v1.GetPlayerStatsResponse\"%\x82\xd3\xe4\x93\x02\x1f\x12\x1d/v1/players/{player_id}/statsB\xab\x01\n" +
 	"\rcom.record.v1B\vRecordProtoP\x01ZHgithub.com/Jeonhyeongbin/PvpMatchMakerPractice/gen/go/record/v1;recordv1\xa2\x02\x03RXX\xaa\x02\tRecord.V1\xca\x02\tRecord\\V1\xe2\x02\x15Record\\V1\\GPBMetadata\xea\x02\n" +
 	"Record::V1b\x06proto3"

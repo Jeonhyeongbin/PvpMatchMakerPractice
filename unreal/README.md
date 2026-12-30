@@ -16,7 +16,7 @@ Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에�
 unreal/
 ├─ Plugins/
 │  ├─ LyraAgones/          서버 전용 (ServerOnly 모듈)
-│  │                       Agones Ready/Health/Shutdown, 매칭된 플레이어만 접속 허용
+│  │                       Agones Ready/Health/Shutdown, 매칭된 플레이어만 접속 허용, 매치 결과 전송
 │  ├─ LyraMatchmaking/     클라이언트 전용 (ClientOnly 모듈)
 │  │                       매치메이커 호출, 자동 접속, Quilkin 토큰 패킷 핸들러
 │  ├─ ThirdParty/Agones/   Agones 저장소의 sdks/unreal/Agones (Apache 2.0)
@@ -26,7 +26,7 @@ unreal/
 
 | 플러그인 | 상태 |
 |---|---|
-| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고, 명단에 없는 플레이어의 접속을 거부. 매치가 끝나거나 60초 동안 아무도 없으면 Shutdown |
+| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고, 명단에 없는 플레이어의 접속을 거부. 매치가 끝나면 결과를 전적 서비스로 보내고 Shutdown. 60초 동안 아무도 없어도 Shutdown |
 | `LyraMatchmaking` | 메인 메뉴의 버튼이나 콘솔 명령으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
 | `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
@@ -112,6 +112,8 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 | 서버: `LogLyraAgones: Ready sent (GameServer ...)` | SDK 서버가 응답해 Ready를 보냄 (5초마다 확인하므로 최대 5초 뒤) |
 | 서버: `LogLyraAgones: Allocated for match ..., 2 players: ...` | 할당된 것을 알아차리고 플레이어 명단을 읽음. 로컬 SDK 서버는 할당하지 않으므로 [minikube](../deploy/README.md)에서만 보인다 |
 | 서버: `LogLyraAgones: Rejected player ...: not in this match` | 명단에 없는 플레이어의 접속을 거부함. 로컬 SDK 서버와 함께 띄우면 명단이 없어서 누가 접속해도 보인다 |
+| 서버: `LogLyraAgones: Sending match result: {...}` | 매치가 끝나 플레이어별 결과를 전적 서비스로 보냄 |
+| 서버: `LogLyraAgones: Match result saved` | 전적 서비스가 저장함. 실패하면 `Could not save the match result`와 이유가 나온다 |
 | 서버: `LogLyraAgones: Requesting shutdown: ...` | 매치가 끝났거나(`match ended`) 아무도 없어서(`no players`) Shutdown을 보냄. 이것도 minikube에서만 보인다 |
 | SDK 서버: `Ready request has been received!` | Ready가 도착함 |
 | SDK 서버: `Health Ping Received!` | Health가 도착함 (10초마다) |
@@ -130,13 +132,31 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 - SDK 서버에 연결된 뒤부터 검사한다. SDK 서버 없이 직접 띄운 서버(에디터의 `-server`, `docker run`)에는 아무나 접속할 수 있다. 로컬 SDK 서버를 함께 띄우면 명단이 없어서 모두 거부된다.
 - 아직 로그인 인증이 없어서 클라이언트가 보낸 ID가 진짜인지는 확인하지 못한다. 남의 ID를 알아내 흉내 내는 것은 개발용 인증을 넣을 때 막는다.
 
+### 매치 결과 보내기
+
+매치가 끝나면 서버가 플레이어별 결과를 [전적 서비스](../services/record/README.md)의 `POST /v1/matches`로 보낸다. 클라이언트가 쓰는 게이트웨이는 거치지 않는다.
+
+| 값 | 어디서 읽나 |
+|---|---|
+| 매치 ID, 게임 모드 | 매치메이커가 할당할 때 GameServer에 붙인 어노테이션과 라벨 |
+| 처치, 죽음 | Lyra가 `ALyraPlayerState`에 쌓은 점수(`ShooterGame.Score.Eliminations`, `ShooterGame.Score.Deaths`) |
+| 승패 | 팀 점수(`ULyraTeamSubsystem`)가 가장 높은 팀이 이긴다. 동점이면 이긴 사람이 없다 |
+
+- 맵을 다시 열기 직전(`FWorldDelegates::OnSeamlessTravelStart`)에 읽는다. 맵을 옮기면 점수가 사라진다.
+- 응답을 받은 뒤에 종료한다. 5초 안에 응답이 없으면 포기하고 종료한다. 다시 보내지 않으며, 보내려던 결과는 서버 로그에 남는다.
+- 매치가 끝날 때 접속해 있는 플레이어만 보낸다. 도중에 나간 플레이어의 점수는 Lyra가 바로 지운다.
+- 전적 서비스 주소는 환경 변수 `RECORD_URL`(예: `http://127.0.0.1:8082`)로 받는다. 없으면 보내지 않고 종료한다.
+- 승패는 `elimination`(팀 데스매치) 기준이다. 점령전처럼 다른 점수로 이기는 모드를 추가하면 함께 고쳐야 한다.
+
+minikube 없이 확인하려면 로컬 SDK 서버에 명단이 있는 GameServer 파일을 주고(`-f`), `POST http://127.0.0.1:9358/allocate`로 할당된 상태를 만든다.
+
 ### 서버가 스스로 종료하기
 
 할당된 서버만 스스로 종료한다. 할당을 기다리는 빈 서버와 직접 띄운 서버는 종료하지 않는다.
 
 | 언제 | 어떻게 아는가 |
 |---|---|
-| 매치가 끝남 | Lyra는 결과 화면이 끝나면 다음 판을 하려고 맵을 다시 연다(`ULyraSystemStatics::PlayNextGame`). 맵이 다 열리면 불리는 엔진 이벤트 `FCoreUObjectDelegates::PostLoadMapWithWorld`를 받는다. 옮기는 도중에 종료하면 Lyra 코드에서 `Signal 11`로 죽으므로 다 열린 뒤에 요청한다 |
+| 매치가 끝남 | Lyra는 결과 화면이 끝나면 다음 판을 하려고 맵을 다시 연다(`ULyraSystemStatics::PlayNextGame`). 맵이 다 열리면 불리는 엔진 이벤트 `FCoreUObjectDelegates::PostLoadMapWithWorld`를 받는다. 옮기는 도중에 종료하면 Lyra 코드에서 `Signal 11`로 죽으므로 다 열린 뒤에 요청한다. 결과 전송이 아직 끝나지 않았으면 끝날 때까지 기다린다 |
 | 60초 동안 아무도 없음 | 5초마다 접속한 플레이어 수를 본다. 모두 나간 경우와, 할당됐는데 아무도 들어오지 않은 경우를 함께 처리한다 |
 
 - `Shutdown()`은 요청만 한다. Agones가 서버를 지우면서 `SIGTERM`을 보내면 `LyraServer`가 종료하고, Fleet이 새 서버를 띄운다.

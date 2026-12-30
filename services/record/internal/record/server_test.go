@@ -1,6 +1,9 @@
 package record
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -26,6 +29,24 @@ func TestSaveMatchRejectsInvalidRequests(t *testing.T) {
 			_, err := NewServer(nil, nil).SaveMatch(t.Context(), req)
 			if got := status.Code(err); got != codes.InvalidArgument {
 				t.Errorf("code = %v (%v), want InvalidArgument", got, err)
+			}
+		})
+	}
+}
+
+func TestHTTPHandlerRejectsBadRequests(t *testing.T) {
+	h := NewServer(nil, nil).HTTPHandler()
+	for name, body := range map[string]string{
+		"not json":      `{`,
+		"unknown field": `{"matchID":"m"}`,
+		"no players":    `{"matchId":"m","gameMode":"elimination"}`,
+		"too big":       `{"matchId":"` + strings.Repeat("m", maxBodyBytes) + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/matches", strings.NewReader(body)))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status = %d (%s), want 400", rec.Code, rec.Body)
 			}
 		})
 	}

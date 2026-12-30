@@ -1,13 +1,15 @@
 # API 게이트웨이 (Go)
 
-클라이언트와 데디서버(UE)의 HTTP/JSON 요청을 받아 매치메이커와 전적 서비스의 gRPC로 넘긴다. UE에 gRPC 라이브러리를 붙이지 않아도 되게 하려고 둔다.
+클라이언트(UE)의 HTTP/JSON 요청을 받아 매치메이커와 전적 서비스의 gRPC로 넘긴다. UE에 gRPC 라이브러리를 붙이지 않아도 되게 하려고 둔다.
 
 ```
-[UE] ─HTTP/JSON─▶ [게이트웨이 :8080] ─gRPC─▶ [매치메이커 :9090]
-                                     └─gRPC─▶ [전적 서비스 :9091]
+[UE 클라이언트] ─HTTP/JSON─▶ [게이트웨이 :8080] ─gRPC─▶ [매치메이커 :9090]
+                                               └─gRPC─▶ [전적 서비스 :9091]
 ```
 
-- 라우트는 직접 짜지 않는다. [matchmaking.proto](../proto/matchmaking/v1/matchmaking.proto)와 [record.proto](../proto/record/v1/record.proto)의 `google.api.http` 주석에서 `buf generate`가 만든 코드(`gen/go/**/*.pb.gw.go`)를 연결한다. proto에 RPC를 추가하면 라우트도 함께 생긴다.
+데디서버는 게이트웨이를 쓰지 않는다. 매치 결과는 [전적 서비스](../services/record/README.md)로 바로 보낸다.
+
+- 라우트는 직접 짜지 않는다. [matchmaking.proto](../proto/matchmaking/v1/matchmaking.proto)와 [record.proto](../proto/record/v1/record.proto)의 `google.api.http` 주석에서 `buf generate`가 만든 코드(`gen/go/**/*.pb.gw.go`)를 연결한다. `option (google.api.http)`를 붙인 RPC만 밖에서 부를 수 있다. 매치 결과 저장(`SaveMatch`)에는 일부러 붙이지 않았다.
 - gRPC 오류 코드는 HTTP 상태로 바뀐다. 표는 [매치메이커 README의 오류 규칙](../services/matchmaker/README.md#오류-규칙)을 따른다.
 
 ## 실행
@@ -46,7 +48,6 @@ kubectl port-forward svc/gateway 8080:8080
 | `POST /v1/tickets` | 대기열 참가. 본문 `{"playerId":"p1","gameMode":"elimination"}` |
 | `GET /v1/tickets/{ticketId}` | 티켓 조회. 이 조회가 하트비트다 |
 | `DELETE /v1/tickets/{ticketId}` | 취소 (멱등) |
-| `POST /v1/matches` | 매치 결과 저장 (멱등). 데디서버가 부른다 |
 | `GET /v1/players/{playerId}/stats` | 플레이어 전적 조회 |
 | `GET /docs` | Swagger UI. 브라우저에서 바로 요청을 보내 볼 수 있다 |
 | `GET /openapi.json` | proto에서 생성한 OpenAPI 문서 |
