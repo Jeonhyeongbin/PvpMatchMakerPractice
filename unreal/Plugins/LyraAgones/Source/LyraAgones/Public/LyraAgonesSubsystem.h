@@ -8,7 +8,9 @@
 class AGameModeBase;
 class ULyraExperienceDefinition;
 struct FActorsInitializedParams;
+struct FGameplayTag;
 struct FGameServerResponse;
+struct FLyraVerbMessage;
 struct FUniqueNetIdRepl;
 
 /** 매치 하나에서 플레이어 한 명이 낸 결과. 끝까지 남지 않은 플레이어는 bWon이 false로 남아 패배가 된다. */
@@ -17,6 +19,8 @@ struct FPlayerResult
 	bool bWon = false;
 	int32 Eliminations = 0;
 	int32 Deaths = 0;
+	float DamageDealt = 0.0f;
+	float DamageTaken = 0.0f;
 };
 
 /**
@@ -28,7 +32,7 @@ struct FPlayerResult
  *  - 할당 감지: GameServer가 Allocated로 바뀌면 매치메이커가 붙인 플레이어 명단을 읽어 보관한다.
  *  - 매치 시작: 할당되면 맵을 다시 열어 매치를 처음부터 시작한다.
  *  - 플레이어 확인: 명단에 없는 플레이어의 접속을 거부한다. 할당되기 전에는 명단이 비어 있어 모두 거부한다.
- *  - 매치 결과: 매치가 끝나거나 모두 나가면 플레이어별 처치, 죽음, 승패를 전적 서비스로 보낸다. 중간에 나간 플레이어는 패배다.
+ *  - 매치 결과: 매치가 끝나거나 모두 나가면 플레이어별 처치, 죽음, 피해량, 승패를 전적 서비스로 보낸다. 중간에 나간 플레이어는 패배다.
  *  - Shutdown: 매치가 끝나거나, 할당된 서버에 한동안 아무도 없으면 보낸다. Agones가 이 서버를 지우고 새 서버를 띄운다.
  */
 UCLASS()
@@ -61,8 +65,14 @@ private:
 	/** 플레이어가 나갈 때 불린다. Lyra가 점수를 지우기 직전이다. */
 	void HandleLogout(AGameModeBase* GameMode, AController* Exiting);
 
-	/** 플레이어의 지금 점수를 Results에 더한다. 명단에 없는 플레이어(봇)면 nullptr. */
-	FPlayerResult* AddResult(const APlayerState* PlayerState);
+	/** 누군가 피해를 받을 때마다, 체력이 깎이기 직전에 불린다. */
+	void HandleDamage(FGameplayTag Channel, const FLyraVerbMessage& Message);
+
+	/** 명단에 없는 플레이어(봇)면 nullptr. */
+	FPlayerResult* FindOrAddResult(const APlayerState* PlayerState);
+
+	/** 플레이어의 지금 처치와 죽음 점수를 결과에 더한다. 명단에 없는 플레이어면 nullptr. */
+	FPlayerResult* AddScore(const APlayerState* PlayerState);
 
 	/** 매치마다 한 번만 보낸다. 다시 부르면 아무 일도 하지 않는다. */
 	void SendMatchResult(const UWorld& World);
@@ -98,7 +108,7 @@ private:
 	/** 이 매치에 들어올 플레이어의 ID. 할당되기 전에는 비어 있다. */
 	TArray<FString> AllowedPlayers;
 
-	/** 플레이어 ID별 결과. 나간 플레이어는 나갈 때, 남은 플레이어는 결과를 보낼 때 더한다. */
+	/** 플레이어 ID별 결과. 피해량은 피해가 날 때마다, 처치와 죽음은 플레이어가 나갈 때(남은 플레이어는 결과를 보낼 때) 더한다. */
 	TMap<FString, FPlayerResult> Results;
 
 	FTimerHandle EmptyCheckTimer;

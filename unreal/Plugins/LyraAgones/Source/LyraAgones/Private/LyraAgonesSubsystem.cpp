@@ -1,16 +1,21 @@
 #include "LyraAgonesSubsystem.h"
 
+#include "AbilitySystem/Attributes/LyraHealthSet.h"
+#include "AbilitySystem/LyraAbilitySystemComponent.h"
 #include "AgonesSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "GameModes/LyraExperienceManagerComponent.h"
 #include "GameplayTagContainer.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpResponse.h"
 #include "LyraAgonesLog.h"
+#include "Messages/LyraVerbMessage.h"
+#include "Messages/LyraVerbMessageHelpers.h"
 #include "Player/LyraPlayerState.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonWriter.h"
@@ -128,6 +133,7 @@ void ULyraAgonesSubsystem::HandleConnected(const FGameServerResponse& GameServer
 	// 이제부터 명단에 있는 플레이어만 받는다. SDK 서버 없이 직접 띄운 서버는 여기까지 오지 않으므로 아무나 접속할 수 있다.
 	FGameModeEvents::OnGameModePreLoginEvent().AddUObject(this, &ThisClass::HandlePreLogin);
 	FGameModeEvents::OnGameModeLogoutEvent().AddUObject(this, &ThisClass::HandleLogout);
+	GetGameInstance()->GetSubsystem<UGameplayMessageSubsystem>()->RegisterListener(TAG_Lyra_Damage_Message, this, &ThisClass::HandleDamage);
 
 	FGameServerDelegate OnChanged;
 	OnChanged.BindDynamic(this, &ThisClass::HandleGameServerChanged);
@@ -181,26 +187,54 @@ void ULyraAgonesSubsystem::HandleTravelStart(UWorld* World, const FString& Level
 
 void ULyraAgonesSubsystem::HandleLogout(AGameModeBase* GameMode, AController* Exiting)
 {
-	if (const FPlayerResult* Result = AddResult(Exiting->PlayerState))
+	if (const FPlayerResult* Result = AddScore(Exiting->PlayerState))
 	{
 		UE_LOG(LogLyraAgones, Log, TEXT("Player %s left: %d eliminations, %d deaths"),
 			*Exiting->PlayerState->GetUniqueId().ToString(), Result->Eliminations, Result->Deaths);
 	}
 }
 
-FPlayerResult* ULyraAgonesSubsystem::AddResult(const APlayerState* PlayerState)
+void ULyraAgonesSubsystem::HandleDamage(FGameplayTag Channel, const FLyraVerbMessage& Message)
 {
-	const ALyraPlayerState* Player = Cast<ALyraPlayerState>(PlayerState);
-	if (!Player || !AllowedPlayers.Contains(Player->GetUniqueId().ToString()))
+	// 다른 플레이어가 준 피해만 센다. 맵 밖으로 떨어지는 것처럼 스스로 입은 피해는 세지 않는다.
+	const APlayerState* Attacker = ULyraVerbMessageHelpers::GetPlayerStateFromObject(Message.Instigator);
+	const ALyraPlayerState* Target = Cast<ALyraPlayerState>(Message.Target);
+	if (!Attacker || !Target || Attacker == Target)
 	{
-		return nullptr;
+		return;
 	}
 
-	// 나갔다가 다시 들어온 플레이어는 점수가 0부터 다시 쌓이므로, 덮어쓰지 않고 더한다.
-	FPlayerResult& Result = Results.FindOrAdd(Player->GetUniqueId().ToString());
-	Result.Eliminations += Player->GetStatTagStackCount(EliminationsTag());
-	Result.Deaths += Player->GetStatTagStackCount(DeathsTag());
-	return &Result;
+	// 메시지에는 무기의 피해량이 그대로 온다. 체력이 10 남은 플레이어가 30을 맞으면 10만 센다.
+	const float Health = Target->GetLyraAbilitySystemComponent()->GetNumericAttribute(ULyraHealthSet::GetHealthAttribute());
+	const float Damage = FMath::Min(static_cast<float>(Message.Magnitude), Health);
+
+	if (FPlayerResult* Result = FindOrAddResult(Attacker))
+	{
+		Result->DamageDealt += Damage;
+	}
+	if (FPlayerResult* Result = FindOrAddResult(Target))
+	{
+		Result->DamageTaken += Damage;
+	}
+}
+
+FPlayerResult* ULyraAgonesSubsystem::FindOrAddResult(const APlayerState* PlayerState)
+{
+	const FString PlayerId = PlayerState ? PlayerState->GetUniqueId().ToString() : FString();
+	return AllowedPlayers.Contains(PlayerId) ? &Results.FindOrAdd(PlayerId) : nullptr;
+}
+
+FPlayerResult* ULyraAgonesSubsystem::AddScore(const APlayerState* PlayerState)
+{
+	FPlayerResult* Result = FindOrAddResult(PlayerState);
+	if (Result)
+	{
+		// 나갔다가 다시 들어온 플레이어는 점수가 0부터 다시 쌓이므로, 덮어쓰지 않고 더한다.
+		const ALyraPlayerState* Player = CastChecked<ALyraPlayerState>(PlayerState);
+		Result->Eliminations += Player->GetStatTagStackCount(EliminationsTag());
+		Result->Deaths += Player->GetStatTagStackCount(DeathsTag());
+	}
+	return Result;
 }
 
 void ULyraAgonesSubsystem::SendMatchResult(const UWorld& World)
@@ -221,7 +255,7 @@ void ULyraAgonesSubsystem::SendMatchResult(const UWorld& World)
 	const int32 WinningTeam = FindWinningTeam(World);
 	for (const APlayerState* PlayerState : World.GetGameState()->PlayerArray)
 	{
-		if (FPlayerResult* Result = AddResult(PlayerState))
+		if (FPlayerResult* Result = AddScore(PlayerState))
 		{
 			Result->bWon = WinningTeam != INDEX_NONE && CastChecked<ALyraPlayerState>(PlayerState)->GetTeamId() == WinningTeam;
 		}
@@ -246,6 +280,8 @@ void ULyraAgonesSubsystem::SendMatchResult(const UWorld& World)
 		Json->WriteValue(TEXT("won"), Result.bWon);
 		Json->WriteValue(TEXT("eliminations"), Result.Eliminations);
 		Json->WriteValue(TEXT("deaths"), Result.Deaths);
+		Json->WriteValue(TEXT("damageDealt"), FMath::RoundToInt32(Result.DamageDealt));
+		Json->WriteValue(TEXT("damageTaken"), FMath::RoundToInt32(Result.DamageTaken));
 		Json->WriteObjectEnd();
 	}
 	Json->WriteArrayEnd();
