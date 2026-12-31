@@ -29,9 +29,9 @@ unreal/
 | 플러그인 | 상태 |
 |---|---|
 | `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고 매치를 처음부터 시작. 명단에 없는 플레이어의 접속을 거부. 매치가 끝나거나 60초 동안 아무도 없으면 결과를 전적 서비스로 보내고 Shutdown |
-| `LyraMatchmaking` | 메인 메뉴에서 아이디를 넣고 버튼(또는 콘솔 명령)으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
+| `LyraMatchmaking` | 메인 메뉴에서 아이디를 넣고 버튼(또는 콘솔 명령)으로 참가와 취소, 매칭되면 자동 접속. 응답에 토큰이 있으면 Quilkin 플러그인에 넘긴다 ([아래](#quilkin을-거쳐-접속하기)) |
 | `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
-| `ThirdParty/Quilkin` | 클라이언트가 보내는 UDP 패킷 끝에 토큰 16바이트와 버전 1바이트를 붙인다. 아직 켜지 않아서 패킷을 그대로 보낸다(`LyraMatchmaking`이 토큰을 넘겨주는 일이 남음). 세 파일을 고침 ([아래](#quilkin-플러그인에서-고친-곳)) |
+| `ThirdParty/Quilkin` | 클라이언트가 보내는 UDP 패킷 끝에 토큰 16바이트와 버전 1바이트를 붙인다. 세 파일을 고침 ([아래](#quilkin-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
 
 ## Lyra 프로젝트에 적용하기
@@ -101,6 +101,15 @@ GatewayUrl=http://127.0.0.1:8080
 - 버튼의 모양은 플러그인의 위젯 블루프린트 `W_Matchmaking`이, 동작은 C++ 부모 클래스 `ULyraMatchmakingWidget`이 맡는다. 버튼으로 참가할 게임 모드는 위젯의 `GameMode` 값이다.
 - Lyra 에셋은 고치지 않는다. 게임의 기본 맵이 시작될 때 플러그인이 위젯을 띄운다.
 - 위젯은 코드에서 경로로만 참조한다. 클라이언트를 패키징할 때는 이 플러그인의 콘텐츠(`/LyraMatchmaking`)를 항상 쿠킹하도록 설정해야 한다.
+
+### Quilkin을 거쳐 접속하기
+
+매칭 응답의 `assignment.routingToken`이 비어 있지 않으면, `LyraMatchmaking`이 그 토큰을 Quilkin 플러그인에 넘기고 켠다. 그 뒤로 클라이언트가 보내는 모든 패킷 끝에 토큰이 붙는다.
+
+- 플러그인은 접속용 소켓이 만들어질 때 토큰을 복사하므로, `ClientTravel`보다 먼저 넘긴다.
+- 토큰이 비어 있으면(매치메이커의 `routing.mode: direct`) 끄고, 게임 서버에 바로 접속한다.
+- 메인 메뉴로 돌아오면 끈다. 계속 켜 두면 Lyra 메뉴의 방 만들기, 방 찾기로 접속할 때도 토큰이 붙어, 상대가 패킷을 읽지 못한다.
+- 클라이언트 로그의 `Matched, connecting to ... (through Quilkin)`과 `LogQuilkin: Initialising PacketHandler: Packet Handling: Enabled`로 확인한다.
 
 ## Agones 확인 (C단계)
 

@@ -56,7 +56,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M3 | Redis 상태 저장, Open Match 2 도입, 멱등 키, 장애 테스트 | 🔄 Redis 상태 저장, Open Match 2 연결(대기열과 매칭 호출) 완료 |
 | M4 | 전적 서비스와 PostgreSQL, 데디서버의 매치 결과 보고 | ✅ 완료. minikube에서 매치가 끝나면 데디서버가 결과를 보내고, 게이트웨이로 전적(처치, 죽음, 피해량, 승패)을 조회하는 것까지 확인 |
 | M5 | Helm 배포, Lyra Fleet, 게임 서버 수 자동 조절(FleetAutoscaler) | ✅ 완료. minikube에 `helm install` 한 번으로 설치하고, 서버가 2~5대로 자동 조절되는 것까지 확인 |
-| M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | 🔄 매치메이커의 토큰 발급, Quilkin 배포 완료. UE 클라이언트가 토큰을 붙이는 일이 남음 |
+| M6 | Quilkin 프록시와 UE 클라이언트의 토큰 | 🔄 매치메이커의 토큰 발급, Quilkin 배포, UE 클라이언트가 토큰 붙이기 완료. 매치메이커를 Quilkin 모드로 바꿔 전체 확인하는 일이 남음 |
 | M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |
 
 M8 이후(운영 자동화와 관리자 툴, 멀티 리전, 부하 테스트)는 지금 목표 밖이다([로드맵](docs/roadmap.md#목표-밖-m7-이후)).

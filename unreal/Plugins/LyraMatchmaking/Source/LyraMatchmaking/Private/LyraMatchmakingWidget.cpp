@@ -10,6 +10,7 @@
 #include "LyraMatchmakingLog.h"
 #include "LyraMatchmakingSubsystem.h"
 #include "Misc/PackageName.h"
+#include "QuilkinSettings.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(LyraMatchmakingWidget)
 
@@ -91,6 +92,9 @@ void ULyraMatchmakingMenuSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	{
 		return;
 	}
+
+	// 매치가 끝나고 메뉴로 돌아왔다. 토큰을 계속 붙이면 메뉴의 방 만들기, 방 찾기로 접속할 때 서버가 패킷을 읽지 못한다.
+	UQuilkinConfigSubsystem::Get()->SetEnabled(false);
 
 	UClass* WidgetClass = LoadClass<ULyraMatchmakingWidget>(nullptr, WidgetClassPath);
 	if (!WidgetClass)

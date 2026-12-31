@@ -20,11 +20,9 @@ public class LyraMatchmaking : ModuleRules
 			"CoreOnline",          // 플레이어의 ID (FUniqueNetIdRepl)
 			"EngineSettings",
 			"Json",
+			"Quilkin",             // 패킷 끝에 토큰을 붙인다 (Plugins/ThirdParty/Quilkin)
 			"Slate",
 			"SlateCore",
 		});
-
-		// M6에서 추가 예정:
-		//   "PacketHandler"                 - Quilkin 토큰을 붙이는 HandlerComponent
 	}
 }

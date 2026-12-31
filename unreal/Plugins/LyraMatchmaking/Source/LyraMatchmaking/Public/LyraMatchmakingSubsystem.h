@@ -12,9 +12,6 @@
  * API 게이트웨이의 HTTP/JSON을 부른다. 순서와 규칙은 services/matchmaker/README.md의 "클라이언트 연동 흐름"을 따른다.
  *   POST /v1/tickets → 2초마다 GET /v1/tickets/{id} → MATCHED면 ClientTravel(host:port)
  *   취소: DELETE /v1/tickets/{id}
- *
- * 구현 예정:
- *  - (M6) assignment.routingToken을 Quilkin 패킷 핸들러에 전달
  */
 UCLASS(Config = Game)
 class LYRAMATCHMAKING_API ULyraMatchmakingSubsystem : public UGameInstanceSubsystem
@@ -62,7 +59,9 @@ private:
 
 	void StopMatchmaking(const FText& Message);
 	void SetStatusMessage(const FText& Message);
-	void ConnectToServer(const FString& Address);
+
+	/** RoutingToken은 base64다. 비어 있으면 Quilkin을 거치지 않고 게임 서버에 바로 접속한다. */
+	void ConnectToServer(const FString& Address, const FString& RoutingToken);
 
 	/** API 게이트웨이 주소. DefaultGame.ini에서 바꿀 수 있다. */
 	UPROPERTY(Config)

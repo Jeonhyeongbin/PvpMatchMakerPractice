@@ -11,7 +11,9 @@
 #include "HttpModule.h"
 #include "Interfaces/IHttpResponse.h"
 #include "LyraMatchmakingLog.h"
+#include "Misc/Base64.h"
 #include "Net/OnlineEngineInterface.h"
+#include "QuilkinSettings.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -253,6 +255,7 @@ void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHtt
 	FString FailureReason;
 	FString Host;
 	int32 Port = 0;
+	FString RoutingToken;
 	const TSharedRef<FJsonObject> Body = ParseBody(Response);
 	const TSharedPtr<FJsonObject>* Ticket = nullptr;
 	if (Body->TryGetObjectField(TEXT("ticket"), Ticket))
@@ -266,6 +269,7 @@ void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHtt
 		{
 			(*Assignment)->TryGetStringField(TEXT("host"), Host);
 			(*Assignment)->TryGetNumberField(TEXT("port"), Port);
+			(*Assignment)->TryGetStringField(TEXT("routingToken"), RoutingToken);
 		}
 	}
 
@@ -285,7 +289,7 @@ void ULyraMatchmakingSubsystem::HandleTicketPolled(FHttpRequestPtr Request, FHtt
 	if (Status == TEXT("TICKET_STATUS_MATCHED"))
 	{
 		StopMatchmaking(LOCTEXT("Connecting", "서버에 접속하는 중..."));
-		ConnectToServer(FString::Printf(TEXT("%s:%d"), *Host, Port));
+		ConnectToServer(FString::Printf(TEXT("%s:%d"), *Host, Port), RoutingToken);
 	}
 	else if (Status == TEXT("TICKET_STATUS_CANCELLED"))
 	{
@@ -338,7 +342,7 @@ void ULyraMatchmakingSubsystem::HandleTicketCancelled(FHttpRequestPtr Request, F
 	}
 }
 
-void ULyraMatchmakingSubsystem::ConnectToServer(const FString& Address)
+void ULyraMatchmakingSubsystem::ConnectToServer(const FString& Address, const FString& RoutingToken)
 {
 	APlayerController* PlayerController = GetGameInstance()->GetFirstLocalPlayerController();
 	if (!PlayerController)
@@ -346,7 +350,17 @@ void ULyraMatchmakingSubsystem::ConnectToServer(const FString& Address)
 		UE_LOG(LogLyraMatchmaking, Error, TEXT("Matched with %s but there is no local player to connect"), *Address);
 		return;
 	}
-	UE_LOG(LogLyraMatchmaking, Log, TEXT("Matched, connecting to %s"), *Address);
+
+	// Quilkin 플러그인은 접속용 소켓이 만들어질 때 토큰을 복사해 두고, 그 소켓으로 보내는 패킷 끝에 붙인다.
+	// 그래서 ClientTravel보다 먼저 넘긴다.
+	TArray<uint8> Token;
+	FBase64::Decode(RoutingToken, Token);
+	UQuilkinConfigSubsystem* Quilkin = UQuilkinConfigSubsystem::Get();
+	Quilkin->SetRoutingToken(Token);
+	Quilkin->PacketHandling = true;
+	Quilkin->SetEnabled(!Token.IsEmpty());
+
+	UE_LOG(LogLyraMatchmaking, Log, TEXT("Matched, connecting to %s (%s)"), *Address, Token.IsEmpty() ? TEXT("direct") : TEXT("through Quilkin"));
 	PlayerController->ClientTravel(Address, TRAVEL_Absolute);
 }
 

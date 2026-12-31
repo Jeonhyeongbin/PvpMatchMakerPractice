@@ -3,7 +3,7 @@
 	"Version": 1,
 	"VersionName": "0.1.0",
 	"FriendlyName": "Lyra Matchmaking",
-	"Description": "Client-side matchmaking for Lyra: requests a ticket from the matchmaker API, travels to the assigned server, and appends the Quilkin routing token to outgoing packets.",
+	"Description": "Client-side matchmaking for Lyra: requests a ticket from the matchmaker API, travels to the assigned server, and hands the routing token to the Quilkin plugin.",
 	"Category": "Networking",
 	"CanContainContent": true,
 	"EnabledByDefault": true,
@@ -12,6 +12,12 @@
 			"Name": "LyraMatchmaking",
 			"Type": "ClientOnly",
 			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "Quilkin",
+			"Enabled": true
 		}
 	]
 }
