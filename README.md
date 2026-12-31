@@ -56,7 +56,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 | M1 | UE 연동 기초: 데디서버 접속, Linux 서버 패키징, 클라이언트 매칭, 데디서버 Agones 생명주기 | ✅ 완료. minikube에서 매칭 버튼 → Agones 할당 → Lyra 서버 접속(매칭된 플레이어만) → 매치 종료 → 서버 교체 → 다시 매칭까지 확인 |
 | M2 | Protobuf 계약, 매치메이커를 Go gRPC 서비스로 재작성, API 게이트웨이와 OpenAPI, 개발용 인증 | 🔄 계약, Go 매치메이커, 게이트웨이 완료. 개발용 인증 남음 |
 | M3 | Redis 상태 저장, Open Match 2 도입, 멱등 키, 장애 테스트 | 🔄 Redis 상태 저장, Open Match 2 연결(대기열과 매칭 호출) 완료 |
-| M4 | 전적 서비스와 PostgreSQL, 데디서버의 매치 결과 보고 | ✅ 완료. minikube에서 매치가 끝나면 데디서버가 결과를 보내고, 게이트웨이로 전적을 조회하는 것까지 확인 |
+| M4 | 전적 서비스와 PostgreSQL, 데디서버의 매치 결과 보고 | ✅ 완료. minikube에서 매치가 끝나면 데디서버가 결과를 보내고, 게이트웨이로 전적(처치, 죽음, 피해량, 승패)을 조회하는 것까지 확인 |
 | M5 | Helm 배포, Lyra Fleet, 게임 서버 수 자동 조절(FleetAutoscaler) | ✅ 완료. minikube에 `helm install` 한 번으로 설치하고, 서버가 2~5대로 자동 조절되는 것까지 확인 |
 | M6 | Quilkin 프록시와 UE 토큰 패킷 핸들러 | ⬜ |
 | M7 | OpenTelemetry 파이프라인, Grafana 대시보드, 알림 규칙 | ⬜ |
