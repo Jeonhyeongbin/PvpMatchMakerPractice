@@ -428,7 +428,7 @@ allocated, err := e.allocateMatch(ctx, mode, players)
 <section class="band alt" id="adapters">
   <div class="wrap">
     <h2>바깥과 닿는 지점은 인터페이스 뒤에 있다</h2>
-    <p><code>main.go</code>가 시작할 때 설정값을 보고 구현 하나를 골라 엔진에 넘긴다. 엔진은 어느 구현이 붙었는지 모른다. 그래서 같은 코드로 로컬(fake, direct), minikube(agones, direct), 최종 구성(agones, quilkin)을 모두 돌린다.</p>
+    <p><code>main.go</code>가 시작할 때 설정값을 보고 구현 하나를 골라 엔진에 넘긴다. 엔진은 어느 구현이 붙었는지 모른다. 그래서 같은 코드로 로컬(fake, direct)과 minikube(agones, quilkin)를 모두 돌린다.</p>
     <p>매칭 대기열(<code>matchmaking.Queue</code>: <code>Create</code>, <code>Activate</code>, <code>Deactivate</code>, <code>Matches</code>)도 인터페이스 뒤에 있다. 지금 구현은 om-core 클라이언트(<code>openmatch.Queue</code>) 하나라 설정으로 고르지는 않는다. 단위 테스트는 om-core 없이 <code>FakeQueue</code>를 쓴다. <code>FakeQueue</code>는 om-core 내부를 흉내 내지 않고 인터페이스의 약속(켜진 티켓만 매칭, 매치에 넣은 티켓은 끄기)만 지키며, 켜기·끄기가 바로 반영된다.</p>
     <div class="cols">
       <div class="panel">
@@ -615,7 +615,7 @@ token := base64.StdEncoding.EncodeToString(b)
         <tr><td><code>agones_test.go</code></td><td>할당 요청 본문과 성공 응답 해석, 빈 서버 없음(<code>UnAllocated</code>) 구분</td></tr>
         <tr><td><code>server_test.go</code></td><td>메모리 연결(<code>bufconn</code>)과 miniredis·<code>FakeQueue</code> 위의 실제 gRPC 서버로 생성부터 매칭까지, 오류 코드와 상세, 두 번 취소해도 성공(멱등), 저장소 오류는 INTERNAL</td></tr>
         <tr><td><code>routing_test.go</code></td><td>Direct 라우팅의 접속 주소: 노드 주소 그대로, <code>publicHost</code>가 있으면 호스트만 바꿈</td></tr>
-        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 설정과 환경 변수의 주소가 매니페스트의 Service와 맞는지, Fleet 이름과 포트 이름, 잘못된 설정 네 가지</td></tr>
+        <tr><td><code>config_test.go</code></td><td>기본 설정 파일, 배포 매니페스트 ConfigMap의 설정, 설정과 환경 변수의 주소가 매니페스트의 Service와 맞는지, Fleet 이름과 포트 이름, Quilkin의 포트와 토큰 크기, 잘못된 설정 네 가지</td></tr>
       </tbody>
     </table>
     <p class="foot" style="margin-top:12px">경합 탐지기(<code>go test -race</code>)는 cgo가 필요해서 GitHub Actions의 Linux CI(<code>.github/workflows/ci.yml</code>)에서 돌린다.</p>

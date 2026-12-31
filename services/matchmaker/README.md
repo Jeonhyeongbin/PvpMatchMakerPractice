@@ -89,7 +89,9 @@ go test -tags integration ./services/matchmaker/internal/openmatch
 | `openMatch.mmfHost`, `openMatch.mmfPort` | om-core가 MMF 서버에 접속할 주소 (기본 `http://127.0.0.1`, `50502`). om-core가 URL로 읽어서 `mmfHost`에는 스킴을 붙인다. 매치메이커는 `mmfPort`로 MMF 서버를 연다. 클러스터에서는 매치메이커 Service 주소(`http://matchmaker`)를 쓴다 |
 | `allocation.mode` | `fake`: Kubernetes 없이 고정 주소. `agones`: GameServerAllocation 생성 (클러스터 안에서는 ServiceAccount, 밖에서는 kubeconfig) |
 | `routing.mode` | `direct`: 게임 서버 주소를 그대로 준다. `quilkin`: 프록시 주소와 매치의 토큰을 준다 |
-| `routing.direct.publicHost` | 비어 있지 않으면 노드 IP 대신 이 주소를 준다(포트는 그대로). 노드 IP가 PC에서 닿지 않는 minikube에서 `127.0.0.1`로 쓴다 |
+| `routing.direct.publicHost` | 비어 있지 않으면 노드 IP 대신 이 주소를 준다(포트는 그대로). 노드 IP가 PC에서 닿지 않을 때 쓴다 |
+| `routing.quilkin.publicHost`, `routing.quilkin.publicPort` | 클라이언트가 접속할 Quilkin 프록시의 주소와 포트. minikube에서는 `127.0.0.1`, `7000` |
+| `routing.quilkin.tokenLengthBytes`, `routing.quilkin.tokenAnnotation` | 토큰의 크기(기본 16)와 GameServer에 적을 어노테이션 이름(기본 `quilkin.dev/tokens`). 크기는 Quilkin의 필터 설정과 같아야 한다 |
 
 ## 구조
 

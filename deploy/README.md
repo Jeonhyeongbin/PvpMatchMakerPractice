@@ -14,7 +14,7 @@ Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은
 | `chart/templates/record.yaml` | 전적 서비스(Go) Deployment, Service(ClusterIP. gRPC 9091은 게이트웨이가, HTTP 8082는 데디서버가 부른다) | 작성됨 |
 | `chart/templates/lyra-fleet.yaml` | Lyra 데디서버 Fleet. `elimination` 모드만 있고 `controlpoints`는 아직 없다 | 작성됨 |
 | `chart/templates/lyra-fleetautoscaler.yaml` | Lyra 서버 수 자동 조절(FleetAutoscaler, Buffer 정책). 빈 서버를 2대 남기고, 전체는 5대까지 | 작성됨 |
-| `chart/templates/quilkin.yaml` | 게임 패킷을 토큰에 맞는 게임 서버로 넘기는 UDP 프록시(Quilkin). Agones를 지켜보는 컨트롤 플레인과 패킷을 넘기는 프록시가 각각 Deployment 한 대, 필터 설정(ConfigMap), RBAC(컨트롤 플레인만, 읽기만) | 작성됨. 매치메이커가 아직 `direct`라 클라이언트는 쓰지 않는다 |
+| `chart/templates/quilkin.yaml` | 게임 패킷을 토큰에 맞는 게임 서버로 넘기는 UDP 프록시(Quilkin). Agones를 지켜보는 컨트롤 플레인과 패킷을 넘기는 프록시가 각각 Deployment 한 대, 필터 설정(ConfigMap), RBAC(컨트롤 플레인만, 읽기만) | 작성됨 |
 | `monitoring/` | OTel Collector, Prometheus, Loki, Tempo, Grafana 대시보드 | M7 |
 
 ## minikube에 올리기
@@ -35,10 +35,10 @@ kubectl create -f https://raw.githubusercontent.com/googleforgames/agones/releas
 kubectl -n agones-system set env deploy/agones-controller MIN_PORT=7001 MAX_PORT=7019
 ```
 
-매치메이커는 클라이언트에 노드 IP 대신 `127.0.0.1`을 준다(`matchmaker.yaml`의 `routing.direct.publicHost`).
+매치메이커는 클라이언트에 게임 서버 주소 대신 Quilkin 프록시의 주소 `127.0.0.1:7000`과 매치의 토큰을 준다(`matchmaker.yaml`의 `routing.quilkin`). 어느 게임 서버로 갈지는 Quilkin이 토큰을 보고 정한다.
 
 ```
-클라이언트 ─UDP 127.0.0.1:7001─▶ Docker가 연 포트 ─▶ minikube 노드의 7001 ─▶ 게임 서버 Pod
+클라이언트 ─UDP 127.0.0.1:7000─▶ Docker가 연 포트 ─▶ minikube 노드의 7000(Quilkin 프록시) ─▶ 게임 서버 Pod(노드의 7001~7019)
 ```
 
 ### 2. 서비스 이미지 만들기
@@ -88,6 +88,7 @@ kubectl get gameservers
 | 하려는 일 | 명령 |
 |---|---|
 | yaml이나 `values.yaml`을 고친 뒤 반영 | `helm upgrade lyra deploy/chart` |
+| 매치메이커 설정(ConfigMap)을 고친 뒤 반영 | 위 명령 뒤에 `kubectl rollout restart deployment/matchmaker` (매치메이커는 설정을 시작할 때만 읽는다) |
 | 모두 지우기 | `helm uninstall lyra` |
 | 저장된 전적까지 지우기 | 위 명령 뒤에 `kubectl delete pvc data-postgres-0` |
 
@@ -138,7 +139,7 @@ curl.exe -s http://127.0.0.1:8000/config
 ### 참고
 
 모두 한꺼번에 뜨므로 순서는 정해져 있지 않다. 매치메이커가 Redis보다, 전적 서비스가 PostgreSQL보다 먼저 뜨면 종료했다가 Kubernetes가 다시 띄울 때 연결된다. 그래서 설치 직후 `RESTARTS`가 1~2번 올라가는 것은 정상이다. om-core가 늦게 뜨면 그동안 `CreateTicket`이 실패한다.
-매치메이커 설정의 주소(`redis.addr`, `openMatch.addr`, `openMatch.mmfHost`·`mmfPort`)와 게이트웨이의 `MATCHMAKER_ADDR`·`RECORD_ADDR`, Fleet의 `RECORD_URL`, 전적 서비스의 `RECORD_DB`가 각 매니페스트의 Service와 맞는지, `fleetSelector`와 `portName`이 Fleet과 맞는지는 `services/matchmaker/internal/config`의 테스트가 확인한다.
+매치메이커 설정의 주소(`redis.addr`, `openMatch.addr`, `openMatch.mmfHost`·`mmfPort`)와 게이트웨이의 `MATCHMAKER_ADDR`·`RECORD_ADDR`, Fleet의 `RECORD_URL`, 전적 서비스의 `RECORD_DB`가 각 매니페스트의 Service와 맞는지, `fleetSelector`와 `portName`이 Fleet과 맞는지, `routing.quilkin`의 포트와 토큰 크기가 `quilkin.yaml`과 맞는지는 `services/matchmaker/internal/config`의 테스트가 확인한다.
 
 ## 환경별 값
 
@@ -152,5 +153,5 @@ curl.exe -s http://127.0.0.1:8000/config
 | 매치메이커 노출 | 클러스터 내부(ClusterIP). 직접 호출은 `kubectl port-forward` | 클러스터 내부. 외부 요청은 API 게이트웨이가 받음 |
 | Quilkin 노출 | 노드의 7000 포트(`hostPort`) | UDP LoadBalancer |
 | 이미지 | `minikube image build` (매치메이커, om-core, 게이트웨이, 전적 서비스), `minikube image load` (Lyra 서버) | Artifact Registry. Lyra 이미지는 반드시 비공개(EULA) |
-| 클라이언트에 주는 게임 서버 주소 | `127.0.0.1`(`routing.direct.publicHost`)과 Agones가 준 포트 | 비워서 노드의 외부 IP를 그대로. M6부터는 Quilkin 프록시 주소 |
+| 클라이언트에 주는 접속 주소 (`publicHost`) | `127.0.0.1` | Quilkin 앞 LoadBalancer의 주소 |
 | 게임 서버 노드 | minikube 노드 1개 | Spot VM 노드 풀 |

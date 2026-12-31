@@ -76,8 +76,8 @@ flowchart TB
 
 | 모드 | 클라이언트가 받는 주소 | 용도 |
 |---|---|---|
-| Direct | GameServer 노드 IP(설정한 `publicHost`가 있으면 그 주소)와 hostPort | Quilkin 도입 전 단계, 디버깅 |
-| Quilkin | Quilkin 프록시 주소와 토큰 | 최종 구성 |
+| Direct | GameServer 노드 IP(설정한 `publicHost`가 있으면 그 주소)와 hostPort | Kubernetes 없이 로컬에서 실행할 때, 디버깅 |
+| Quilkin | Quilkin 프록시 주소와 토큰 | 배포(Helm 차트) |
 
 매치메이커 설정 `routing.mode` 하나로 바꾼다. 클라이언트는 응답에 토큰이 있을 때만 Quilkin 플러그인을 켠다.
 

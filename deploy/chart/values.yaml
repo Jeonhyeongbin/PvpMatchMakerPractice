@@ -8,7 +8,7 @@ gatewayImage: gateway:dev
 recordImage: record:dev
 lyraServerImage: lyra-server:dev
 
-# 클라이언트에 노드 IP 대신 줄 게임 서버 주소. 노드 IP로 바로 접속되는 환경에서는 ""로 비운다.
+# 클라이언트가 접속할 Quilkin 프록시의 주소. minikube의 노드 IP는 PC에서 닿지 않아서, PC에 열어 둔 포트로 들어온다(deploy/README.md).
 publicHost: 127.0.0.1
 
 # 바로 할당할 수 있는 빈 Lyra 서버를 늘 몇 대 남겨 둘지.

@@ -69,6 +69,7 @@ type manifestContainer struct {
 	Ports []struct {
 		Name          string `json:"name"`
 		ContainerPort int    `json:"containerPort"`
+		HostPort      int    `json:"hostPort"`
 	} `json:"ports"`
 }
 
@@ -224,6 +225,44 @@ func TestDeployFleetMatchesConfig(t *testing.T) {
 	ports := fleet.Spec.Template.Spec.Ports
 	if len(ports) != 1 || ports[0].Name != cfg.Allocation.PortName {
 		t.Errorf("fleet ports = %v, want one named %q (deploy ConfigMap allocation.portName)", ports, cfg.Allocation.PortName)
+	}
+}
+
+// 매치메이커가 클라이언트에 주는 포트와 토큰 크기가 Quilkin 매니페스트와 맞는지 확인한다.
+// 어긋나면 매칭은 되지만 Quilkin이 패킷을 모두 버려서 접속만 되지 않는다.
+func TestDeployQuilkinMatchesConfig(t *testing.T) {
+	want := loadDeployConfig(t).Routing.Quilkin
+	var hostPort, tokenSize int
+	for _, o := range readManifest(t, "quilkin.yaml") {
+		for _, c := range o.Spec.Template.Spec.Containers {
+			for _, p := range c.Ports {
+				hostPort = max(hostPort, p.HostPort) // 노드의 포트를 쓰는 것은 프록시의 게임 포트 하나다
+			}
+		}
+		var filters struct {
+			Filters []struct {
+				Config struct {
+					MetadataKey string `json:"metadataKey"` // 토큰을 떼는 필터에는 없다(버전을 떼는 필터에만 있다)
+					Suffix      struct {
+						Size int `json:"size"`
+					} `json:"suffix"`
+				} `json:"config"`
+			} `json:"filters"`
+		}
+		if err := yaml.Unmarshal([]byte(o.Data["quilkin.yaml"]), &filters); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range filters.Filters {
+			if f.Config.MetadataKey == "" {
+				tokenSize = max(tokenSize, f.Config.Suffix.Size)
+			}
+		}
+	}
+	if want.PublicPort != hostPort {
+		t.Errorf("routing.quilkin.publicPort = %d, want the proxy hostPort %d", want.PublicPort, hostPort)
+	}
+	if want.TokenLengthBytes != tokenSize {
+		t.Errorf("routing.quilkin.tokenLengthBytes = %d, want the capture filter size %d", want.TokenLengthBytes, tokenSize)
 	}
 }
 
