@@ -1,0 +1,204 @@
+# Quilkin(UDP 프록시) 배포 매니페스트 (GameServer와 같은 default 네임스페이스에 배포)
+#
+# 클라이언트의 게임 패킷을 모두 받아, 패킷 끝에 붙은 토큰을 보고 그 매치의 게임 서버로 넘긴다.
+#
+# 같은 이미지를 역할이 다른 두 Pod로 띄운다(공식 예제와 같은 구성).
+#   quilkin-control-plane: 할당된(Allocated) GameServer의 어노테이션 quilkin.dev/tokens(매치메이커가 적음)와
+#                          주소를 지켜보다가, 바뀌면 프록시에 알려 준다. 게임 패킷은 받지 않는다.
+#   quilkin-proxy:         받은 목록으로 패킷을 게임 서버에 넘긴다. Kubernetes를 읽을 권한이 없다.
+# 한 프로세스에 두 역할을 맡기면, 떠 있는 동안 새로 할당된 서버로는 패킷을 보내지 못한다.
+# Quilkin은 Agones에서 읽은 변경을 그 프로세스의 토큰 표에는 넣지 않는다(2026.12.0에서 확인).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: quilkin-control-plane
+  namespace: default
+---
+# GameServer와 필터 설정(아래 ConfigMap)을 읽는 권한만 준다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: quilkin-control-plane
+  namespace: default
+rules:
+  - apiGroups: ["agones.dev"]
+    resources: ["gameservers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: quilkin-control-plane
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: quilkin-control-plane
+    namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: quilkin-control-plane
+---
+# 패킷마다 위에서부터 차례로 거치는 필터. 컨트롤 플레인이 읽어 프록시에 알려 준다.
+# Quilkin은 이 라벨이 붙은 ConfigMap을 찾아 읽는다(이름은 상관없다).
+#
+# 클라이언트가 보내는 패킷: | 게임 패킷 | 토큰 16바이트 | 버전 1바이트 |  (공식 UE 플러그인이 붙이는 모양)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quilkin-config
+  namespace: default
+  labels:
+    quilkin.dev/configmap: "true"
+data:
+  quilkin.yaml: |
+    version: v1alpha1
+    filters:
+      # 1. 버전 1바이트를 떼어낸다. 쓰지 않는 값이라 토큰과 섞이지 않게 다른 이름으로 담아 둔다.
+      - name: quilkin.filters.capture.v1alpha1.Capture
+        config:
+          metadataKey: version
+          suffix:
+            size: 1
+            remove: true
+      # 2. 토큰을 떼어낸다. 크기는 매치메이커의 routing.quilkin.tokenLengthBytes와 같아야 한다.
+      - name: quilkin.filters.capture.v1alpha1.Capture
+        config:
+          suffix:
+            size: 16
+            remove: true
+      # 3. 떼어낸 토큰과 같은 토큰이 적힌 게임 서버로 보낸다. 없으면 버린다.
+      - name: quilkin.filters.token_router.v1alpha1.TokenRouter
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quilkin-control-plane
+  namespace: default
+  labels:
+    app: quilkin-control-plane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quilkin-control-plane
+  template:
+    metadata:
+      labels:
+        app: quilkin-control-plane
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: quilkin-control-plane
+      containers:
+        - name: control-plane
+          image: ghcr.io/embarkstudios/quilkin:2026.12.0
+          args:
+            - --service.xds # 게임 서버 목록과 필터 설정을 7800 포트로 알려 준다
+            - --provider.k8s
+            - --provider.k8s.agones
+          ports:
+            - name: xds
+              containerPort: 7800
+            - name: admin
+              containerPort: 8000
+          livenessProbe:
+            httpGet:
+              path: /live
+              port: admin
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop: ["ALL"]
+---
+# 프록시만 부르므로 클러스터 안에만 연다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: quilkin-control-plane
+  namespace: default
+spec:
+  type: ClusterIP
+  selector:
+    app: quilkin-control-plane
+  ports:
+    - name: xds
+      port: 7800
+      targetPort: xds
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quilkin-proxy
+  namespace: default
+  labels:
+    app: quilkin-proxy
+spec:
+  # 노드의 포트(hostPort)는 한 Pod만 쓸 수 있어서 노드가 하나인 minikube에서는 한 대만 뜬다.
+  # 업데이트할 때도 옛 Pod를 먼저 내려야(Recreate) 새 Pod가 뜬다.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: quilkin-proxy
+  template:
+    metadata:
+      labels:
+        app: quilkin-proxy
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: proxy
+          image: ghcr.io/embarkstudios/quilkin:2026.12.0
+          args:
+            - --service.udp
+            - --service.udp.port=7777
+            # 패킷을 보통의 소켓으로 주고받는다. 기본값(auto)은 권한이 필요한 커널 가속(XDP)부터 시도해, 뜰 때마다 경고를 남긴다.
+            - --service.udp.backend=poll
+            - --provider.xds.endpoints=http://quilkin-control-plane:7800 # 위의 Service
+          ports:
+            # 클라이언트가 접속하는 유일한 게임 포트. minikube를 만들 때 PC에 연 포트(7000~7019) 중 첫 번째를 쓴다.
+            # Agones가 게임 서버에 이 포트를 주지 않도록 Agones의 범위는 7001부터다(deploy/README.md).
+            - name: game
+              containerPort: 7777
+              hostPort: 7000
+              protocol: UDP
+            - name: admin
+              containerPort: 8000
+          livenessProbe:
+            httpGet:
+              path: /live
+              port: admin
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop: ["ALL"]

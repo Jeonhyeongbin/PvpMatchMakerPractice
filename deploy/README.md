@@ -14,7 +14,7 @@ Kubernetes에 올리는 매니페스트. 지금 목표는 minikube다(GKE 같은
 | `chart/templates/record.yaml` | 전적 서비스(Go) Deployment, Service(ClusterIP. gRPC 9091은 게이트웨이가, HTTP 8082는 데디서버가 부른다) | 작성됨 |
 | `chart/templates/lyra-fleet.yaml` | Lyra 데디서버 Fleet. `elimination` 모드만 있고 `controlpoints`는 아직 없다 | 작성됨 |
 | `chart/templates/lyra-fleetautoscaler.yaml` | Lyra 서버 수 자동 조절(FleetAutoscaler, Buffer 정책). 빈 서버를 2대 남기고, 전체는 5대까지 | 작성됨 |
-| `quilkin/` | Quilkin 프록시와 관리 서버(Agones 프로바이더), 필터 설정 | M6 |
+| `chart/templates/quilkin.yaml` | 게임 패킷을 토큰에 맞는 게임 서버로 넘기는 UDP 프록시(Quilkin). Agones를 지켜보는 컨트롤 플레인과 패킷을 넘기는 프록시가 각각 Deployment 한 대, 필터 설정(ConfigMap), RBAC(컨트롤 플레인만, 읽기만) | 작성됨. 매치메이커가 아직 `direct`라 클라이언트는 쓰지 않는다 |
 | `monitoring/` | OTel Collector, Prometheus, Loki, Tempo, Grafana 대시보드 | M7 |
 
 ## minikube에 올리기
@@ -27,12 +27,12 @@ Docker 드라이버를 쓰는 minikube의 노드 IP(`192.168.49.2`)는 Windows�
 minikube start --driver=docker --cpus=4 --memory=6144 --ports=127.0.0.1:7000-7019:7000-7019/udp
 ```
 
-Agones를 설치하고, 게임 서버에 그 범위의 포트만 주게 한다(기본은 7000~8000). 포트가 20개이므로 게임 서버도 20대까지 뜬다.
+Agones를 설치하고, 게임 서버에 7001~7019 포트만 주게 한다(기본은 7000~8000). 첫 번째 포트인 7000은 Quilkin이 쓴다. 게임 서버는 19대까지 뜬다.
 
 ```powershell
 kubectl create namespace agones-system
 kubectl create -f https://raw.githubusercontent.com/googleforgames/agones/release-1.42.0/install/yaml/install.yaml
-kubectl -n agones-system set env deploy/agones-controller MIN_PORT=7000 MAX_PORT=7019
+kubectl -n agones-system set env deploy/agones-controller MIN_PORT=7001 MAX_PORT=7019
 ```
 
 매치메이커는 클라이언트에 노드 IP 대신 `127.0.0.1`을 준다(`matchmaker.yaml`의 `routing.direct.publicHost`).
@@ -116,6 +116,15 @@ kubectl exec postgres-0 -- psql -h 127.0.0.1 -U postgres -c "select * from match
 curl.exe -s http://127.0.0.1:8080/v1/players/<플레이어 ID>/stats
 ```
 
+Quilkin 프록시가 지금 알고 있는 게임 서버와 토큰은 관리용 HTTP로 본다. 할당된 서버만 나온다.
+
+```powershell
+kubectl port-forward deploy/quilkin-proxy 8000:8000
+```
+```powershell
+curl.exe -s http://127.0.0.1:8000/config
+```
+
 서버 수는 `values.yaml`의 `bufferSize`와 `maxReplicas`에 따라 Agones가 30초마다 맞춘다. 서버가 늘고 주는 것은 `kubectl get fleet -w`로 본다.
 
 | 사용 중인 서버 | 전체 서버 (사용 중 + 빈 서버 2대, 최대 5대) |
@@ -141,7 +150,7 @@ curl.exe -s http://127.0.0.1:8080/v1/players/<플레이어 ID>/stats
 | PostgreSQL | 클러스터 안 한 대(`postgres.yaml`), 비밀번호 없음 | 관리형 PostgreSQL. 접속 주소(`RECORD_DB`)는 Secret으로 |
 | om-core | memory 모드 한 대. 다시 뜨면 대기 티켓을 잊는다(그 티켓은 조회할 때 대기 시간이 지나 `EXPIRED`) | redis 모드(`OM_REDIS_WRITE_HOST`, `OM_REDIS_READ_HOST`)로 바꿔 여러 대. GKE 단계에서 정한다 |
 | 매치메이커 노출 | 클러스터 내부(ClusterIP). 직접 호출은 `kubectl port-forward` | 클러스터 내부. 외부 요청은 API 게이트웨이가 받음 |
-| Quilkin 노출 | NodePort | UDP LoadBalancer |
+| Quilkin 노출 | 노드의 7000 포트(`hostPort`) | UDP LoadBalancer |
 | 이미지 | `minikube image build` (매치메이커, om-core, 게이트웨이, 전적 서비스), `minikube image load` (Lyra 서버) | Artifact Registry. Lyra 이미지는 반드시 비공개(EULA) |
 | 클라이언트에 주는 게임 서버 주소 | `127.0.0.1`(`routing.direct.publicHost`)과 Agones가 준 포트 | 비워서 노드의 외부 IP를 그대로. M6부터는 Quilkin 프록시 주소 |
 | 게임 서버 노드 | minikube 노드 1개 | Spot VM 노드 풀 |
