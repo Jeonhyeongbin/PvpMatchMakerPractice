@@ -15,7 +15,7 @@
 Lyra를 받은 직후 원본 상태를 로컬 git으로 커밋해 두면 diff를 만들기 쉽다. (이 로컬 저장소는 공개하지 않는다.)
 
 ```powershell
-git -C "C:\경로\Lyra" diff -- Config/DefaultEngine.ini > unreal\patches\0001-quilkin-packet-handler.patch
+git -C "C:\경로\Lyra" diff -- Config/DefaultEngine.ini > unreal\patches\0001-짧은-설명.patch
 ```
 
 ## 적용하는 법
@@ -23,12 +23,11 @@ git -C "C:\경로\Lyra" diff -- Config/DefaultEngine.ini > unreal\patches\0001-q
 `git apply`는 Lyra 폴더가 git 저장소가 아니어도 동작한다.
 
 ```powershell
-git -C "C:\경로\Lyra" apply "C:\경로\portfolio\unreal\patches\0001-quilkin-packet-handler.patch"
+git -C "C:\경로\Lyra" apply "C:\경로\portfolio\unreal\patches\0001-짧은-설명.patch"
 ```
 
 ## 예상되는 패치
 
 | 단계 | 내용 |
 |---|---|
-| E | `Config/DefaultEngine.ini`에 Quilkin 토큰 `HandlerComponent` 등록 |
 | D | 서버 패키징 시 쿠킹할 맵 지정 (`Config/DefaultGame.ini`) |

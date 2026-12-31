@@ -26,7 +26,7 @@ git clone https://github.com/Jeonhyeongbin/PvpMatchMakerPractice.git
 
 GitHub의 Download ZIP은 쓰지 않는다. 매칭 버튼(`W_Matchmaking.uasset`)이 LFS 파일이라 내용 없이 받아질 수 있다.
 
-저장소 폴더에서 플러그인 세 개를 Lyra로 복사한다. 정션으로 연결하면 4번의 컨테이너 안에서 열리지 않는다.
+저장소 폴더에서 플러그인 네 개를 Lyra로 복사한다. 정션으로 연결하면 4번의 컨테이너 안에서 열리지 않는다.
 
 ```powershell
 Copy-Item -Recurse unreal\Plugins\LyraAgones "<Lyra 폴더>\Plugins\"
@@ -36,6 +36,9 @@ Copy-Item -Recurse unreal\Plugins\LyraMatchmaking "<Lyra 폴더>\Plugins\"
 ```
 ```powershell
 Copy-Item -Recurse unreal\Plugins\ThirdParty\Agones "<Lyra 폴더>\Plugins\"
+```
+```powershell
+Copy-Item -Recurse unreal\Plugins\ThirdParty\Quilkin "<Lyra 폴더>\Plugins\"
 ```
 
 ## 3. 클라이언트 빌드

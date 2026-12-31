@@ -1,6 +1,6 @@
 # Unreal (Lyra) 플러그인
 
-Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에는 **직접 작성한 플러그인과 Lyra 원본에 대한 최소한의 패치**만 둔다. Agones 공식 플러그인(`ThirdParty/Agones`)만 예외로 함께 둔다.
+Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에는 **직접 작성한 플러그인과 Lyra 원본에 대한 최소한의 패치**만 둔다. 공식 플러그인 두 개(`ThirdParty/Agones`, `ThirdParty/Quilkin`)만 예외로 함께 둔다.
 
 ## 기준 버전
 
@@ -9,6 +9,7 @@ Lyra 원본은 이 저장소에 포함하지 않는다 (Unreal EULA). 여기에�
 | Unreal Engine (소스 빌드) | `5.8.4-release` |
 | Lyra Starter Game (Fab) | 엔진과 같은 버전 |
 | Agones UE SDK 플러그인 | `v1.54.0` (SDK 서버 1.42.0과 동작 확인) |
+| Quilkin UE 플러그인 | `v2026.12.0` (클러스터의 Quilkin과 같은 버전) |
 
 ## 구성
 
@@ -18,8 +19,9 @@ unreal/
 │  ├─ LyraAgones/          서버 전용 (ServerOnly 모듈)
 │  │                       Agones Ready/Health/Shutdown, 매칭된 플레이어만 접속 허용, 매치 결과 전송
 │  ├─ LyraMatchmaking/     클라이언트 전용 (ClientOnly 모듈)
-│  │                       매치메이커 호출, 자동 접속, Quilkin 토큰 패킷 핸들러
+│  │                       매치메이커 호출, 자동 접속
 │  ├─ ThirdParty/Agones/   Agones 저장소의 sdks/unreal/Agones (Apache 2.0)
+│  ├─ ThirdParty/Quilkin/  Quilkin 저장소의 sdks/ue5 (Apache 2.0). 클라이언트 전용
 │  └─ GameFeatures/        (추가 예정) 포트폴리오용 Experience/맵/규칙
 └─ patches/                Lyra 원본을 꼭 고쳐야 할 때만 diff로 보관
 ```
@@ -29,6 +31,7 @@ unreal/
 | `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고 매치를 처음부터 시작. 명단에 없는 플레이어의 접속을 거부. 매치가 끝나거나 60초 동안 아무도 없으면 결과를 전적 서비스로 보내고 Shutdown |
 | `LyraMatchmaking` | 메인 메뉴에서 아이디를 넣고 버튼(또는 콘솔 명령)으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
 | `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
+| `ThirdParty/Quilkin` | 클라이언트가 보내는 UDP 패킷 끝에 토큰 16바이트와 버전 1바이트를 붙인다. 아직 켜지 않아서 패킷을 그대로 보낸다(`LyraMatchmaking`이 토큰을 넘겨주는 일이 남음). 세 파일을 고침 ([아래](#quilkin-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
 
 ## Lyra 프로젝트에 적용하기
@@ -46,6 +49,9 @@ New-Item -ItemType Junction -Path "C:\경로\Lyra\Plugins\LyraMatchmaking" -Targ
 ```
 ```powershell
 New-Item -ItemType Junction -Path "C:\경로\Lyra\Plugins\Agones" -Target "C:\경로\portfolio\unreal\Plugins\ThirdParty\Agones"
+```
+```powershell
+New-Item -ItemType Junction -Path "C:\경로\Lyra\Plugins\Quilkin" -Target "C:\경로\portfolio\unreal\Plugins\ThirdParty\Quilkin"
 ```
 
 ### 재현할 때: 복사
@@ -192,6 +198,18 @@ minikube 없이 확인하려면 로컬 SDK 서버에 명단이 있는 GameServer
 |---|---|
 | `AgonesSubsystem.cpp`의 `ShouldCreateSubsystem` | 원본은 Server 타깃 빌드에서만 켜진다. 에디터의 `-server` 실행에서도 켜지게 했다 |
 | `Classes.h`의 JSON 키 (세 줄) | UE 5.8에서 JSON 키의 타입이 `FString`이 아니게 되어 컴파일되지 않는다 |
+
+### Quilkin 플러그인에서 고친 곳
+
+`QuilkinGameMessageProtocol.h`의 고친 줄에는 같은 주석을 달았다. 버전을 올릴 때 다시 확인한다.
+
+| 파일 | 이유 |
+|---|---|
+| `Quilkin.uplugin`의 모듈 종류 | `Runtime`을 `ClientOnly`로 바꿨다. 토큰은 클라이언트만 붙인다 |
+| `QuilkinGameMessageProtocol.h` (두 줄) | UE 5.8에 없는 `UE_NODISCARD`를 `[[nodiscard]]`로 바꿨다 |
+| `Private/Tests` 폴더와 `Quilkin.build.cs`의 그 경로 | 넣지 않았다. 원본의 테스트 24개는 UE 5.8에서 모두 통과하는 것을 확인했다(테스트도 `EAutomationTestFlags_ApplicationContextMask`로 이름을 바꿔야 컴파일된다) |
+
+원본 저장소의 [이슈 1298](https://github.com/EmbarkStudios/quilkin/issues/1298)(토큰이 1바이트 밀림)은 우리 설정에서는 생기지 않는다. 플러그인은 토큰 뒤에 버전 1바이트를 더 붙이므로, `quilkin.yaml`의 필터가 그 1바이트를 먼저 떼어낸다.
 
 ## 원칙
 
