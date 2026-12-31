@@ -17,7 +17,7 @@ func TestDirectEndpoint(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := tc.router.Endpoint(gs, "ticket", Match{}); got != tc.want {
+			if got := tc.router.Endpoint(gs, Match{}); got != tc.want {
 				t.Errorf("endpoint = %+v, want %+v", got, tc.want)
 			}
 		})

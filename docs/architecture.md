@@ -45,7 +45,7 @@ flowchart TB
 | 구성 요소 | 위치 | 책임 |
 |---|---|---|
 | API 게이트웨이 | `gateway/` | 클라이언트의 HTTP/JSON 요청을 gRPC로 변환, 요청 ID 전파, OpenAPI 문서와 Swagger UI. 인증은 M2 다음 작업 |
-| 매치메이커 | `services/matchmaker/` | 티켓 상태 관리, om-core에 티켓 등록과 매치 요청(디렉터), 매칭 규칙(MMF 서버), Agones 할당 요청, 플레이어별 라우팅 토큰 발급. API 계약은 `proto/matchmaking/v1` |
+| 매치메이커 | `services/matchmaker/` | 티켓 상태 관리, om-core에 티켓 등록과 매치 요청(디렉터), 매칭 규칙(MMF 서버), Agones 할당 요청, 매치별 라우팅 토큰 발급. API 계약은 `proto/matchmaking/v1` |
 | 전적 서비스 | `services/record/` | 데디서버가 보낸 매치 결과를 PostgreSQL에 저장(같은 매치는 한 번만), 플레이어 전적 조회. API 계약은 `proto/record/v1` |
 | Redis | `deploy/chart/templates/redis.yaml` | 티켓 상태(`mm:ticket:{id}`)와 플레이어별 진행 중 티켓(`mm:player:{playerId}`). 상태 전이는 Lua 스크립트로 원자적으로 |
 | om-core (Open Match 2) | `deploy/chart/templates/om-core.yaml` | 매칭 대기열. 켜진 티켓을 게임 모드별로 모아 MMF에 넘기고, 매치에 든 티켓은 끈다. 대기 시간이 지난 티켓은 지운다 |
@@ -60,11 +60,11 @@ flowchart TB
 2. 매칭 루프가 0.5초마다 om-core에 매치를 요청한다. om-core는 켜진 티켓을 매치메이커의 MMF 서버로 보내 매치를 받아 돌려준다. 매치가 나오면 매치메이커가 `GameServerAllocation`을 만든다.
    - selector: 모드별 Fleet 라벨 (`agones.dev/fleet: lyra-elimination`)
    - 라벨: `matchmaker/match-id`, `matchmaker/game-mode`
-   - 어노테이션: `matchmaker/players`(허용 플레이어 목록), `quilkin.dev/tokens`(플레이어별 토큰)
+   - 어노테이션: `matchmaker/players`(허용 플레이어 목록), `quilkin.dev/tokens`(매치의 토큰 하나. 플레이어가 함께 쓴다)
 3. Agones가 Ready 상태 GameServer 하나를 Allocated로 바꾸고 라벨과 어노테이션을 붙인다.
 4. LyraAgones가 Allocated 이벤트에서 허용 플레이어 목록을 읽어 두고, 맵을 다시 열어 매치를 처음부터 시작한다.
 5. Quilkin 관리 서버가 GameServer의 토큰 어노테이션을 보고, 토큰과 서버 주소의 매핑을 프록시에 배포한다.
-6. 클라이언트는 `MATCHED` 응답을 받아 Quilkin 주소로 접속한다. 모든 패킷 끝에 자기 토큰을 붙인다.
+6. 클라이언트는 `MATCHED` 응답을 받아 Quilkin 주소로 접속한다. 모든 패킷 끝에 받은 토큰을 붙인다.
 7. Quilkin은 토큰을 떼어내고(Capture 필터) 해당 GameServer로 전달한다(TokenRouter 필터).
 8. 서버는 `PreLogin`에서 허용 목록에 없는 플레이어를 거부한다. 클라이언트가 매칭할 때와 접속할 때 같은 플레이어 ID(메인 메뉴에 입력한 아이디)를 보낸다.
 9. 매치가 끝나거나 60초 동안 아무도 없으면 서버가 플레이어별 처치, 죽음, 피해량, 승패를 전적 서비스의 `POST /v1/matches`로 보낸다. 도중에 나간 플레이어는 패배다.

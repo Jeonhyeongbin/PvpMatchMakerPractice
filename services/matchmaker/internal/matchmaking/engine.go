@@ -276,13 +276,11 @@ func (e *Engine) expireIfIdle(ctx context.Context, t *Ticket, now time.Time) (bo
 // 오류는 저장소 오류만 돌려준다. 할당 실패는 오류가 아니라 false다(대기열로 돌려보내고 백오프).
 func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*Ticket) (bool, error) {
 	matchID := newID()
-	ticketIDs := make([]string, len(players))
 	playerIDs := make([]string, len(players))
 	for i, p := range players {
-		ticketIDs[i] = p.ID
 		playerIDs[i] = p.PlayerID
 	}
-	route := e.router.Prepare(ticketIDs)
+	route := e.router.Prepare()
 
 	annotations := make(map[string]string, len(route.Annotations)+2)
 	for k, v := range route.Annotations {
@@ -327,9 +325,9 @@ func (e *Engine) allocateMatch(ctx context.Context, mode *GameMode, players []*T
 		// 서버는 이미 할당됐으므로 한 명의 기록이 실패해도 나머지는 계속 기록한다.
 		// 기록에 실패한 티켓은 Allocating에 남는다. 되돌릴 방법이 없어 오류로 알리기만 한다.
 		var errs []error
+		ep := e.router.Endpoint(gs, route)
+		a := Assignment{MatchID: matchID, Host: ep.Host, Port: ep.Port, RoutingToken: ep.Token, GameServerName: gs.Name}
 		for _, p := range players {
-			ep := e.router.Endpoint(gs, p.ID, route)
-			a := Assignment{MatchID: matchID, Host: ep.Host, Port: ep.Port, RoutingToken: ep.Token, GameServerName: gs.Name}
 			ok, err := e.store.Assign(ctx, p.ID, a, now)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("record assignment for ticket %s (match %s): %w", p.ID, matchID, err))

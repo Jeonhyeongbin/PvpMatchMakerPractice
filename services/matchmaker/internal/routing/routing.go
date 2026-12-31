@@ -4,7 +4,6 @@ package routing
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"strings"
 
 	"github.com/Jeonhyeongbin/PvpMatchMakerPractice/services/matchmaker/internal/allocation"
 )
@@ -13,8 +12,8 @@ import (
 type Match struct {
 	// GameServerAllocation에 실어 GameServer에 붙일 어노테이션.
 	Annotations map[string]string
-	// 티켓별 라우팅 토큰. Direct 모드에서는 비어 있다.
-	TokensByTicket map[string]string
+	// 이 매치의 플레이어가 모두 함께 쓰는 라우팅 토큰. Direct 모드에서는 비어 있다.
+	Token string
 }
 
 // Endpoint는 플레이어 한 명이 접속할 주소다.
@@ -25,8 +24,8 @@ type Endpoint struct {
 }
 
 type Router interface {
-	Prepare(ticketIDs []string) Match
-	Endpoint(gs allocation.GameServer, ticketID string, m Match) Endpoint
+	Prepare() Match
+	Endpoint(gs allocation.GameServer, m Match) Endpoint
 }
 
 // Direct는 클라이언트가 GameServer의 노드 IP:포트로 바로 접속하게 한다.
@@ -36,9 +35,9 @@ type Direct struct {
 	PublicHost string
 }
 
-func (Direct) Prepare([]string) Match { return Match{} }
+func (Direct) Prepare() Match { return Match{} }
 
-func (d Direct) Endpoint(gs allocation.GameServer, _ string, _ Match) Endpoint {
+func (d Direct) Endpoint(gs allocation.GameServer, _ Match) Endpoint {
 	host := gs.Address
 	if d.PublicHost != "" {
 		host = d.PublicHost
@@ -46,10 +45,13 @@ func (d Direct) Endpoint(gs allocation.GameServer, _ string, _ Match) Endpoint {
 	return Endpoint{Host: host, Port: gs.Port}
 }
 
-// Quilkin은 플레이어마다 고유 토큰을 만들어 GameServer 어노테이션(quilkin.dev/tokens)에 등록한다.
-// Quilkin 관리 서버는 이 어노테이션을 보고 "토큰 → GameServer 엔드포인트" 표를 프록시에 배포하고,
-// 프록시는 패킷 끝 토큰을 떼어낸 뒤(Capture) 해당 GameServer로 전달한다(TokenRouter).
+// Quilkin은 매치마다 토큰을 하나 만들어 GameServer 어노테이션(quilkin.dev/tokens)에 등록한다.
+// Quilkin 프록시는 이 어노테이션을 보고 "토큰 → GameServer 엔드포인트" 표를 만들고,
+// 패킷 끝의 토큰을 떼어낸 뒤(Capture) 해당 GameServer로 전달한다(TokenRouter).
 // 클라이언트는 GameServer의 실제 IP를 알 수 없다.
+//
+// 플레이어마다 토큰을 따로 주지 않는다. Quilkin 프록시는 어노테이션 값 전체를 토큰 하나로 읽으므로,
+// 여러 개를 이어 붙이면 해석하지 못한다. 매치에 없는 플레이어는 데디서버가 명단을 보고 거부한다.
 type Quilkin struct {
 	// 클라이언트가 접속할 Quilkin 프록시의 외부 주소 (LoadBalancer IP 또는 도메인).
 	PublicHost string
@@ -60,22 +62,13 @@ type Quilkin struct {
 	TokenAnnotation string
 }
 
-func (q Quilkin) Prepare(ticketIDs []string) Match {
-	tokens := make(map[string]string, len(ticketIDs))
-	ordered := make([]string, 0, len(ticketIDs))
-	for _, id := range ticketIDs {
-		b := make([]byte, q.TokenLength)
-		rand.Read(b) // Go 1.24부터 실패하지 않는다.
-		token := base64.StdEncoding.EncodeToString(b)
-		tokens[id] = token
-		ordered = append(ordered, token)
-	}
-	return Match{
-		Annotations:    map[string]string{q.TokenAnnotation: strings.Join(ordered, ",")},
-		TokensByTicket: tokens,
-	}
+func (q Quilkin) Prepare() Match {
+	b := make([]byte, q.TokenLength)
+	rand.Read(b) // Go 1.24부터 실패하지 않는다.
+	token := base64.StdEncoding.EncodeToString(b)
+	return Match{Annotations: map[string]string{q.TokenAnnotation: token}, Token: token}
 }
 
-func (q Quilkin) Endpoint(_ allocation.GameServer, ticketID string, m Match) Endpoint {
-	return Endpoint{Host: q.PublicHost, Port: q.PublicPort, Token: m.TokensByTicket[ticketID]}
+func (q Quilkin) Endpoint(_ allocation.GameServer, m Match) Endpoint {
+	return Endpoint{Host: q.PublicHost, Port: q.PublicPort, Token: m.Token}
 }

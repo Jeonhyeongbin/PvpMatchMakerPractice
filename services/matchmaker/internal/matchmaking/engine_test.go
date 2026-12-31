@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -117,7 +115,8 @@ func TestAllocationRequestCarriesSelectorLabelsAndPlayerList(t *testing.T) {
 	}
 }
 
-func TestQuilkinRoutingHidesGameServerAndRegistersUniqueTokens(t *testing.T) {
+// Quilkin은 게임 서버마다 토큰을 하나만 읽으므로, 매치의 플레이어는 같은 토큰을 받는다.
+func TestQuilkinRoutingHidesGameServerAndSharesOneToken(t *testing.T) {
 	router := routing.Quilkin{
 		PublicHost: "proxy.example.com", PublicPort: 7777, TokenLength: 16, TokenAnnotation: "quilkin.dev/tokens",
 	}
@@ -126,20 +125,15 @@ func TestQuilkinRoutingHidesGameServerAndRegistersUniqueTokens(t *testing.T) {
 
 	h.tick()
 
-	aa, ba := h.get(a).Snapshot().Assignment, h.get(b).Snapshot().Assignment
-	if aa.Host != "proxy.example.com" || aa.Port != 7777 {
-		t.Errorf("assignment points at %s:%d, want the proxy", aa.Host, aa.Port)
+	token := h.allocator.Requests()[0].Annotations["quilkin.dev/tokens"]
+	if raw, err := base64.StdEncoding.DecodeString(token); err != nil || len(raw) != 16 {
+		t.Errorf("registered token %q decodes to %d bytes (err %v), want 16", token, len(raw), err)
 	}
-	if aa.RoutingToken == "" || aa.RoutingToken == ba.RoutingToken {
-		t.Errorf("tokens must be unique and non-empty: %q, %q", aa.RoutingToken, ba.RoutingToken)
-	}
-	if raw, err := base64.StdEncoding.DecodeString(aa.RoutingToken); err != nil || len(raw) != 16 {
-		t.Errorf("token %q decodes to %d bytes (err %v), want 16", aa.RoutingToken, len(raw), err)
-	}
-
-	registered := strings.Split(h.allocator.Requests()[0].Annotations["quilkin.dev/tokens"], ",")
-	if want := []string{aa.RoutingToken, ba.RoutingToken}; !slices.Equal(registered, want) {
-		t.Errorf("registered tokens = %v, want %v", registered, want)
+	for _, tk := range []*Ticket{a, b} {
+		got := h.get(tk).Snapshot().Assignment
+		if got.Host != "proxy.example.com" || got.Port != 7777 || got.RoutingToken != token {
+			t.Errorf("%s: assignment = %+v, want the proxy address and token %q", tk.PlayerID, got, token)
+		}
 	}
 }
 

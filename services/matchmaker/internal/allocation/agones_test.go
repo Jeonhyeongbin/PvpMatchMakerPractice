@@ -68,7 +68,7 @@ func TestAllocateSendsGameServerAllocation(t *testing.T) {
 		GameMode:    "elimination",
 		Selector:    map[string]string{"agones.dev/fleet": "lyra-elimination"},
 		Labels:      map[string]string{"matchmaker/match-id": "m1"},
-		Annotations: map[string]string{"quilkin.dev/tokens": "dG9rZW4x,dG9rZW4y"},
+		Annotations: map[string]string{"quilkin.dev/tokens": "dG9rZW4x"},
 	})
 
 	if err != nil {
@@ -90,7 +90,7 @@ func TestAllocateSendsGameServerAllocation(t *testing.T) {
 	if got.Spec.Metadata.Labels["matchmaker/match-id"] != "m1" {
 		t.Errorf("labels = %v", got.Spec.Metadata.Labels)
 	}
-	if got.Spec.Metadata.Annotations["quilkin.dev/tokens"] != "dG9rZW4x,dG9rZW4y" {
+	if got.Spec.Metadata.Annotations["quilkin.dev/tokens"] != "dG9rZW4x" {
 		t.Errorf("annotations = %v", got.Spec.Metadata.Annotations)
 	}
 }
