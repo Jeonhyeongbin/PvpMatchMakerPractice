@@ -11,6 +11,14 @@ struct FActorsInitializedParams;
 struct FGameServerResponse;
 struct FUniqueNetIdRepl;
 
+/** 매치 하나에서 플레이어 한 명이 낸 결과. 끝까지 남지 않은 플레이어는 bWon이 false로 남아 패배가 된다. */
+struct FPlayerResult
+{
+	bool bWon = false;
+	int32 Eliminations = 0;
+	int32 Deaths = 0;
+};
+
 /**
  * 데디서버에서만 생성되는 Agones 연동 서브시스템.
  * SDK 서버와의 통신은 Agones 공식 플러그인(UAgonesSubsystem)이 맡고, 여기서는 언제 부를지를 정한다.
@@ -20,7 +28,7 @@ struct FUniqueNetIdRepl;
  *  - 할당 감지: GameServer가 Allocated로 바뀌면 매치메이커가 붙인 플레이어 명단을 읽어 보관한다.
  *  - 매치 시작: 할당되면 맵을 다시 열어 매치를 처음부터 시작한다.
  *  - 플레이어 확인: 명단에 없는 플레이어의 접속을 거부한다. 할당되기 전에는 명단이 비어 있어 모두 거부한다.
- *  - 매치 결과: 매치가 끝나면 플레이어별 처치, 죽음, 승패를 전적 서비스로 보낸다.
+ *  - 매치 결과: 매치가 끝나거나 모두 나가면 플레이어별 처치, 죽음, 승패를 전적 서비스로 보낸다. 중간에 나간 플레이어는 패배다.
  *  - Shutdown: 매치가 끝나거나, 할당된 서버에 한동안 아무도 없으면 보낸다. Agones가 이 서버를 지우고 새 서버를 띄운다.
  */
 UCLASS()
@@ -50,6 +58,13 @@ private:
 	/** 맵을 옮기기 직전에 불린다. 플레이어와 팀의 점수가 남아 있는 마지막 시점이다. */
 	void HandleTravelStart(UWorld* World, const FString& LevelName);
 
+	/** 플레이어가 나갈 때 불린다. Lyra가 점수를 지우기 직전이다. */
+	void HandleLogout(AGameModeBase* GameMode, AController* Exiting);
+
+	/** 플레이어의 지금 점수를 Results에 더한다. 명단에 없는 플레이어(봇)면 nullptr. */
+	FPlayerResult* AddResult(const APlayerState* PlayerState);
+
+	/** 매치마다 한 번만 보낸다. 다시 부르면 아무 일도 하지 않는다. */
 	void SendMatchResult(const UWorld& World);
 	void HandleResultResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected);
 
@@ -69,17 +84,22 @@ private:
 	/** 할당된 플레이어들의 매치가 시작됐다. 할당되기 전에 빈 서버에서 돌던 매치는 세지 않는다. */
 	bool bMatchStarted = false;
 
-	/** 매치가 끝나고 맵까지 다시 열었다. 결과 전송이 끝나는 대로 종료한다. */
+	/** 매치가 끝나고 맵까지 다시 열었거나, 모두 나갔다. 결과 전송이 끝나는 대로 종료한다. */
 	bool bMatchEnded = false;
 
 	/** 매치 결과를 보내고 응답을 기다리는 중이다. */
 	bool bSendingResult = false;
+
+	bool bResultSent = false;
 
 	FString MatchId;
 	FString MatchGameMode;
 
 	/** 이 매치에 들어올 플레이어의 ID. 할당되기 전에는 비어 있다. */
 	TArray<FString> AllowedPlayers;
+
+	/** 플레이어 ID별 결과. 나간 플레이어는 나갈 때, 남은 플레이어는 결과를 보낼 때 더한다. */
+	TMap<FString, FPlayerResult> Results;
 
 	FTimerHandle EmptyCheckTimer;
 

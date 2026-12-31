@@ -26,7 +26,7 @@ unreal/
 
 | 플러그인 | 상태 |
 |---|---|
-| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고 매치를 처음부터 시작. 명단에 없는 플레이어의 접속을 거부. 매치가 끝나면 결과를 전적 서비스로 보내고 Shutdown. 60초 동안 아무도 없어도 Shutdown |
+| `LyraAgones` | 맵 로드가 끝나면 Ready, 켜져 있는 동안 Health. 할당되면 매치메이커가 붙인 플레이어 명단을 읽고 매치를 처음부터 시작. 명단에 없는 플레이어의 접속을 거부. 매치가 끝나거나 60초 동안 아무도 없으면 결과를 전적 서비스로 보내고 Shutdown |
 | `LyraMatchmaking` | 메인 메뉴에서 아이디를 넣고 버튼(또는 콘솔 명령)으로 참가와 취소, 매칭되면 자동 접속. Quilkin 토큰은 M6에서 추가 |
 | `ThirdParty/Agones` | SDK 서버와의 HTTP 통신. 두 파일을 고침 ([아래](#agones-플러그인에서-고친-곳)) |
 | `GameFeatures/...` | 아직 없음. Game Feature 플러그인은 에디터에서 만들어야 해서(GameFeatureData 에셋 필요) 에디터 작업 때 생성 |
@@ -113,9 +113,10 @@ A단계의 명령으로 데디서버를 띄우면 이렇게 보인다.
 | 서버: `LogLyraAgones: Allocated for match ..., 2 players: ...` | 할당된 것을 알아차리고 플레이어 명단을 읽음. 로컬 SDK 서버는 할당하지 않으므로 [minikube](../deploy/README.md)에서만 보인다 |
 | 서버: `LogLyraAgones: Match started` | 할당된 뒤 맵을 다시 열어 매치를 처음부터 시작함 |
 | 서버: `LogLyraAgones: Rejected player ...: not in this match` | 명단에 없는 플레이어의 접속을 거부함. 로컬 SDK 서버와 함께 띄우면 명단이 없어서 누가 접속해도 보인다 |
-| 서버: `LogLyraAgones: Sending match result: {...}` | 매치가 끝나 플레이어별 결과를 전적 서비스로 보냄 |
+| 서버: `LogLyraAgones: Player ... left: 2 eliminations, 1 deaths` | 나간 플레이어의 점수를 보관함 |
+| 서버: `LogLyraAgones: Sending match result: {...}` | 매치가 끝났거나 모두 나가서 플레이어별 결과를 전적 서비스로 보냄 |
 | 서버: `LogLyraAgones: Match result saved` | 전적 서비스가 저장함. 실패하면 `Could not save the match result`와 이유가 나온다 |
-| 서버: `LogLyraAgones: Requesting shutdown: ...` | 매치가 끝났거나(`match ended`) 아무도 없어서(`no players`) Shutdown을 보냄. 이것도 minikube에서만 보인다 |
+| 서버: `LogLyraAgones: Requesting shutdown: ...` | 결과를 보냈거나(`match ended`) 보낼 결과가 없어서(`no players`) Shutdown을 보냄. 이것도 minikube에서만 보인다 |
 | SDK 서버: `Ready request has been received!` | Ready가 도착함 |
 | SDK 서버: `Health Ping Received!` | Health가 도착함 (10초마다) |
 
@@ -151,17 +152,18 @@ Lyra는 플레이어가 없어도 매치를 시작하고, 제한 시간(12분)�
 
 ### 매치 결과 보내기
 
-매치가 끝나면 서버가 플레이어별 결과를 [전적 서비스](../services/record/README.md)의 `POST /v1/matches`로 보낸다. 클라이언트가 쓰는 게이트웨이는 거치지 않는다.
+매치가 끝나거나 모두 나가면 서버가 플레이어별 결과를 [전적 서비스](../services/record/README.md)의 `POST /v1/matches`로 보낸다. 클라이언트가 쓰는 게이트웨이는 거치지 않는다.
 
 | 값 | 어디서 읽나 |
 |---|---|
 | 매치 ID, 게임 모드 | 매치메이커가 할당할 때 GameServer에 붙인 어노테이션과 라벨 |
 | 처치, 죽음 | Lyra가 `ALyraPlayerState`에 쌓은 점수(`ShooterGame.Score.Eliminations`, `ShooterGame.Score.Deaths`). 다른 팀에게 당한 것만 센다(자폭은 세지 않는다) |
-| 승패 | 팀 점수(`ULyraTeamSubsystem`)가 가장 높은 팀이 이긴다. 동점이면 이긴 사람이 없다 |
+| 승패 | 팀 점수(`ULyraTeamSubsystem`)가 가장 높은 팀이 이긴다. 동점이면 이긴 사람이 없다. 모두 나간 팀은 점수가 높아도 이기지 못한다 |
 
 - 맵을 다시 열기 직전(`FWorldDelegates::OnSeamlessTravelStart`)에 읽는다. 맵을 옮기면 점수가 사라진다.
 - 응답을 받은 뒤에 종료한다. 5초 안에 응답이 없으면 포기하고 종료한다. 다시 보내지 않으며, 보내려던 결과는 서버 로그에 남는다.
-- 매치가 끝날 때 접속해 있는 플레이어만 보낸다. 도중에 나간 플레이어의 점수는 Lyra가 바로 지운다.
+- 도중에 나간 플레이어는 패배로 보낸다. Lyra가 나간 플레이어의 점수를 바로 지우므로, 지우기 직전에 불리는 엔진 이벤트(`FGameModeEvents::OnGameModeLogoutEvent()`)에서 점수를 보관한다. 다시 들어오면 점수가 0부터 다시 쌓이므로 보관한 점수에 더하고, 승패는 끝났을 때의 팀으로 정한다.
+- 모두 나가면 60초 뒤 모두 패배로 보내고 종료한다. 아무도 들어온 적이 없으면 보내지 않는다.
 - 메인 메뉴에 입력한 아이디가 그대로 플레이어 ID다. 같은 아이디면 어느 클라이언트에서 켜도 전적이 이어진다.
 - 전적 서비스 주소는 환경 변수 `RECORD_URL`(예: `http://127.0.0.1:8082`)로 받는다. 없으면 보내지 않고 종료한다. Fleet에서는 `lyra-fleet.yaml`이 넣어 준다.
 - 승패는 `elimination`(팀 데스매치) 기준이다. 점령전처럼 다른 점수로 이기는 모드를 추가하면 함께 고쳐야 한다.

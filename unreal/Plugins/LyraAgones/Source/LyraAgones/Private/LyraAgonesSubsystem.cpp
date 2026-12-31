@@ -30,15 +30,25 @@ namespace
 	/** 전적 서비스의 응답을 기다리는 시간. 이 시간이 지나면 결과를 포기하고 종료한다. */
 	constexpr float ResultTimeoutSeconds = 5.0f;
 
-	/** 점수가 가장 높은 팀. 동점이면 INDEX_NONE. */
-	int32 FindWinningTeam(const UWorld& World, const FGameplayTag& ScoreTag)
+	/** ShooterCore의 팀 데스매치가 플레이어와 팀에 함께 쌓는 점수다. 매치도 이 팀 점수로 끝난다. */
+	FGameplayTag EliminationsTag() { return FGameplayTag::RequestGameplayTag(TEXT("ShooterGame.Score.Eliminations")); }
+	FGameplayTag DeathsTag() { return FGameplayTag::RequestGameplayTag(TEXT("ShooterGame.Score.Deaths")); }
+
+	/** 아직 남아 있는 팀 가운데 점수가 가장 높은 팀. 동점이면 INDEX_NONE. 모두 나간 팀은 점수가 높아도 이기지 못한다. */
+	int32 FindWinningTeam(const UWorld& World)
 	{
+		TSet<int32> RemainingTeams;
+		for (const APlayerState* PlayerState : World.GetGameState()->PlayerArray)
+		{
+			RemainingTeams.Add(CastChecked<ALyraPlayerState>(PlayerState)->GetTeamId());
+		}
+
 		const ULyraTeamSubsystem* Teams = World.GetSubsystem<ULyraTeamSubsystem>();
 		int32 WinningTeam = INDEX_NONE;
 		int32 BestScore = -1;
-		for (const int32 TeamId : Teams->GetTeamIDs())
+		for (const int32 TeamId : RemainingTeams)
 		{
-			const int32 Score = Teams->GetTeamTagStackCount(TeamId, ScoreTag);
+			const int32 Score = Teams->GetTeamTagStackCount(TeamId, EliminationsTag());
 			if (Score > BestScore)
 			{
 				WinningTeam = TeamId;
@@ -74,6 +84,7 @@ void ULyraAgonesSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 void ULyraAgonesSubsystem::Deinitialize()
 {
+	FGameModeEvents::OnGameModeLogoutEvent().RemoveAll(this);
 	FGameModeEvents::OnGameModePreLoginEvent().RemoveAll(this);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.RemoveAll(this);
 	FWorldDelegates::OnSeamlessTravelStart.RemoveAll(this);
@@ -116,6 +127,7 @@ void ULyraAgonesSubsystem::HandleConnected(const FGameServerResponse& GameServer
 
 	// 이제부터 명단에 있는 플레이어만 받는다. SDK 서버 없이 직접 띄운 서버는 여기까지 오지 않으므로 아무나 접속할 수 있다.
 	FGameModeEvents::OnGameModePreLoginEvent().AddUObject(this, &ThisClass::HandlePreLogin);
+	FGameModeEvents::OnGameModeLogoutEvent().AddUObject(this, &ThisClass::HandleLogout);
 
 	FGameServerDelegate OnChanged;
 	OnChanged.BindDynamic(this, &ThisClass::HandleGameServerChanged);
@@ -167,8 +179,38 @@ void ULyraAgonesSubsystem::HandleTravelStart(UWorld* World, const FString& Level
 	}
 }
 
+void ULyraAgonesSubsystem::HandleLogout(AGameModeBase* GameMode, AController* Exiting)
+{
+	if (const FPlayerResult* Result = AddResult(Exiting->PlayerState))
+	{
+		UE_LOG(LogLyraAgones, Log, TEXT("Player %s left: %d eliminations, %d deaths"),
+			*Exiting->PlayerState->GetUniqueId().ToString(), Result->Eliminations, Result->Deaths);
+	}
+}
+
+FPlayerResult* ULyraAgonesSubsystem::AddResult(const APlayerState* PlayerState)
+{
+	const ALyraPlayerState* Player = Cast<ALyraPlayerState>(PlayerState);
+	if (!Player || !AllowedPlayers.Contains(Player->GetUniqueId().ToString()))
+	{
+		return nullptr;
+	}
+
+	// 나갔다가 다시 들어온 플레이어는 점수가 0부터 다시 쌓이므로, 덮어쓰지 않고 더한다.
+	FPlayerResult& Result = Results.FindOrAdd(Player->GetUniqueId().ToString());
+	Result.Eliminations += Player->GetStatTagStackCount(EliminationsTag());
+	Result.Deaths += Player->GetStatTagStackCount(DeathsTag());
+	return &Result;
+}
+
 void ULyraAgonesSubsystem::SendMatchResult(const UWorld& World)
 {
+	if (bResultSent)
+	{
+		return;
+	}
+	bResultSent = true;
+
 	const FString RecordUrl = FPlatformMisc::GetEnvironmentVariable(TEXT("RECORD_URL"));
 	if (RecordUrl.IsEmpty())
 	{
@@ -176,10 +218,19 @@ void ULyraAgonesSubsystem::SendMatchResult(const UWorld& World)
 		return;
 	}
 
-	// ShooterCore의 팀 데스매치가 플레이어와 팀에 함께 쌓는 점수다. 매치도 이 팀 점수로 끝난다.
-	const FGameplayTag Eliminations = FGameplayTag::RequestGameplayTag(TEXT("ShooterGame.Score.Eliminations"));
-	const FGameplayTag Deaths = FGameplayTag::RequestGameplayTag(TEXT("ShooterGame.Score.Deaths"));
-	const int32 WinningTeam = FindWinningTeam(World, Eliminations);
+	const int32 WinningTeam = FindWinningTeam(World);
+	for (const APlayerState* PlayerState : World.GetGameState()->PlayerArray)
+	{
+		if (FPlayerResult* Result = AddResult(PlayerState))
+		{
+			Result->bWon = WinningTeam != INDEX_NONE && CastChecked<ALyraPlayerState>(PlayerState)->GetTeamId() == WinningTeam;
+		}
+	}
+	if (Results.IsEmpty())
+	{
+		UE_LOG(LogLyraAgones, Log, TEXT("Nobody joined, there is no match result to save"));
+		return;
+	}
 
 	// 필드 이름은 proto/record/v1/record.proto의 SaveMatchRequest를 따른다.
 	FString Body;
@@ -188,19 +239,13 @@ void ULyraAgonesSubsystem::SendMatchResult(const UWorld& World)
 	Json->WriteValue(TEXT("matchId"), MatchId);
 	Json->WriteValue(TEXT("gameMode"), MatchGameMode);
 	Json->WriteArrayStart(TEXT("players"));
-	for (const APlayerState* PlayerState : World.GetGameState()->PlayerArray)
+	for (const auto& [PlayerId, Result] : Results)
 	{
-		const ALyraPlayerState* Player = Cast<ALyraPlayerState>(PlayerState);
-		const FString PlayerId = PlayerState->GetUniqueId().ToString();
-		if (!Player || !AllowedPlayers.Contains(PlayerId)) // 명단에 없으면 봇이다
-		{
-			continue;
-		}
 		Json->WriteObjectStart();
 		Json->WriteValue(TEXT("playerId"), PlayerId);
-		Json->WriteValue(TEXT("won"), WinningTeam != INDEX_NONE && Player->GetTeamId() == WinningTeam);
-		Json->WriteValue(TEXT("eliminations"), Player->GetStatTagStackCount(Eliminations));
-		Json->WriteValue(TEXT("deaths"), Player->GetStatTagStackCount(Deaths));
+		Json->WriteValue(TEXT("won"), Result.bWon);
+		Json->WriteValue(TEXT("eliminations"), Result.Eliminations);
+		Json->WriteValue(TEXT("deaths"), Result.Deaths);
 		Json->WriteObjectEnd();
 	}
 	Json->WriteArrayEnd();
@@ -273,8 +318,15 @@ void ULyraAgonesSubsystem::CheckEmpty()
 	EmptySeconds += EmptyCheckIntervalSeconds;
 	if (EmptySeconds >= EmptyTimeoutSeconds)
 	{
-		// 타이머를 끄지 않는다. 요청이 실패해도 다음 검사 때 다시 보낸다.
-		RequestShutdown(TEXT("no players"));
+		// 나간 플레이어들의 결과를 보내고, 응답이 오면 종료한다.
+		bMatchEnded = true;
+		SendMatchResult(*GetWorld());
+
+		// 타이머를 끄지 않는다. 종료 요청이 실패해도 다음 검사 때 다시 보낸다.
+		if (!bSendingResult)
+		{
+			RequestShutdown(TEXT("no players"));
+		}
 	}
 }
 
