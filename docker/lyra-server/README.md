@@ -5,7 +5,7 @@
 
 ## 1. Linux 서버 패키징
 
-Windows에서 한다. 엔진 버전에 맞는 Linux 크로스 컴파일 툴체인이 필요하다(`LINUX_MULTIARCH_ROOT` 확인). 플러그인은 [unreal/README.md](../../unreal/README.md)의 순서대로 먼저 연결한다.
+Windows에서 한다. 엔진 버전에 맞는 Linux 크로스 컴파일 툴체인이 필요하다(`LINUX_MULTIARCH_ROOT` 확인). 플러그인은 [unreal/README.md](../../unreal/README.md)의 순서대로 먼저 연결한다. 소스로 빌드한 엔진이 없으면 에픽의 엔진 도커 이미지로 빌드한다([docs/setup.md](../../docs/setup.md#4-데디서버-빌드)).
 
 서버와, 콘텐츠를 묶는 도구 `UnrealPak`을 컴파일한다.
 

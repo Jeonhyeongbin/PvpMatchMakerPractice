@@ -43,7 +43,7 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 ├─ unreal/          Lyra용 UE 플러그인과 패치 (Lyra 원본은 포함하지 않음)
 ├─ docker/          Lyra 데디서버 이미지
 ├─ deploy/          Helm 차트(Redis, PostgreSQL, om-core, 매치메이커, 게이트웨이, 전적 서비스, Lyra Fleet과 FleetAutoscaler), om-core 이미지
-└─ docs/            아키텍처, 로드맵
+└─ docs/            아키텍처, 로드맵, 다른 PC에서 실행하기
 ```
 
 앞으로 `deploy/`에 Quilkin 설정이 들어온다.
@@ -64,6 +64,8 @@ UE5 Lyra 데디서버를 **Agones**로 운영하는 게임 백엔드 포트폴�
 M8 이후(운영 자동화와 관리자 툴, 멀티 리전, 부하 테스트)는 지금 목표 밖이다([로드맵](docs/roadmap.md#목표-밖-m7-이후)).
 
 ## 빠른 시작 (매치메이커와 게이트웨이)
+
+Go 서비스만 띄우는 방법이다. 클라이언트와 데디서버까지 전부 띄우는 절차는 [docs/setup.md](docs/setup.md)에 있다.
 
 ```powershell
 go test ./...
